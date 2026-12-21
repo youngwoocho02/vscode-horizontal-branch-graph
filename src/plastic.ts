@@ -26,7 +26,6 @@ function xmlField(block: string, field: string): string {
 }
 
 export class PlasticHistory implements History {
-  private before?: string;
   private readonly known = new Map<string, Revision>();
   constructor(private source: PlasticSource) {}
 
@@ -74,7 +73,7 @@ export class PlasticHistory implements History {
     return items;
   }
 
-  async readPage(offset: number, limit: number, file?: string): Promise<Revision[]> {
+  async readPage(offset: number, limit: number, file?: string, before?: string): Promise<Revision[]> {
     if (!offset) {
       const [header, workspace] = await Promise.all([
         this.cm(['status', '--header', '--machinereadable', '--fieldseparator=\t']), this.cm(['wi']),
@@ -87,8 +86,7 @@ export class PlasticHistory implements History {
       const ids = [...new Set(raw.split(/\r?\n/).map(line => line.trim()).filter(line => /^\d+$/.test(line)))];
       items = await this.revisions(ids.reverse().slice(offset, offset + limit), limit);
     } else {
-      items = offset && this.before ? await this.revisions(undefined, limit, String(Number(this.before) - 1)) : await this.source.read(limit);
-      this.before = items.at(-1)?.id;
+      items = before ? await this.revisions(undefined, limit, String(Number(before) - 1)) : await this.source.read(limit);
     }
     const raw = await this.cm(['find', 'branch', '--format={changeset}:{name}', '--nototal']);
     const tips = new Map<string, string[]>();

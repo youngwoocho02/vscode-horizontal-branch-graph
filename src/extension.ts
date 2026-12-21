@@ -88,9 +88,10 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
     const size = 50;
     const page: Revision[] = [];
     const start = append ? items.size : 0;
+    const previous = append ? Array.from(items.keys()).at(-1) : undefined;
     let full = false;
     do {
-      const batch = await history.readPage(start + page.length, size, file);
+      const batch = await history.readPage(start + page.length, size, file, page.at(-1)?.id ?? previous);
       page.push(...batch);
       full = batch.length === size;
     } while (full && page.length < count);

@@ -38,7 +38,7 @@ export interface History {
   id: string;
   root: string;
   currentHistoryItemRef?: { revision?: string; name?: string };
-  readPage(offset: number, limit: number, file?: string): Promise<Revision[]>;
+  readPage(offset: number, limit: number, file?: string, before?: string): Promise<Revision[]>;
   provideHistoryItemChanges(id: string, parent?: string): Promise<Change[]>;
   commonAncestor(a: string, b: string): Promise<string | undefined>;
   branchAction(action: BranchAction, branch: string, id: string): Promise<void>;

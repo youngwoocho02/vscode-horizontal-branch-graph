@@ -204,7 +204,20 @@ function suggestions() {
   if (more) button(results, 'Search older revisions', () => load('older'));
 }
 
-function draw() {
+function firstVisible() {
+  return visible.find(item => item.id === current) ?? visible[0];
+}
+
+function clearSelection() {
+  ++key;
+  selected = undefined;
+  anchor = from = comparisonBase = undefined;
+  summary.textContent = rows.size ? 'No visible revisions. Check branch filters.' : 'No history';
+  el('review').replaceChildren();
+  el('back').toggleAttribute('disabled', true);
+}
+
+function draw(filterChanged = false) {
   const all = [...rows.values()];
   const tips = new Map<string, Revision>();
   for (const row of all) if (!tips.has(row.branch)) tips.set(row.branch, row);
@@ -227,10 +240,22 @@ function draw() {
   branches.sort((a, b) => priority(a) - priority(b) || a.split('/').length - b.split('/').length || a.localeCompare(b));
   const shown = new Set(branches);
   visible = all.filter(row => shown.has(row.branch));
+  if (filterChanged) {
+    const available = new Set(visible.map(item => item.id));
+    const retained = back.filter(id => available.has(id));
+    back.splice(0, back.length, ...retained);
+    el('back').toggleAttribute('disabled', !back.length);
+    if (!selected || !available.has(selected.id)) {
+      clearSelection();
+      const first = firstVisible();
+      if (first) inspect(first, first.parentIds[0]);
+    }
+  }
   if (highlight && !shown.has(highlight)) highlight = undefined;
   graph.draw({ rows: visible.slice().reverse(), branches, pins: prefs.pins, current, selected: selected?.id,
     base: comparisonBase, matches: query(), highlight });
   el('filters').textContent = 'Branches · ' + branches.length + (branches.length < tips.size ? '/' + tips.size : '');
+  if (filterChanged) graph.focus(selected?.id);
 }
 
 function branchMenu() {
@@ -246,13 +271,12 @@ function branchMenu() {
       highlight = undefined;
       if (scope === 'All') prefs.hideMerged = false;
       save();
-      draw();
+      draw(true);
       branchMenu();
-      graph.focus(scope === 'Current' ? current : selected?.id);
     });
     option.setAttribute('aria-pressed', String(scope === name));
   }
-  const hide = button(options, 'Hide merged', () => { prefs.hideMerged = !prefs.hideMerged; save(); draw(); branchMenu(); });
+  const hide = button(options, 'Hide merged', () => { prefs.hideMerged = !prefs.hideMerged; save(); draw(true); branchMenu(); });
   hide.setAttribute('aria-pressed', String(prefs.hideMerged));
   const list = text(menu, 'div', '');
   function rebuild() {
@@ -272,7 +296,7 @@ function branchMenu() {
       const entry = text(groups.get(prefix) ?? list, 'div', '');
       const pin = button(entry, prefs.pins.includes(name) ? '★' : '☆', () => { toggle(prefs.pins, name); draw(); rebuild(); }, 'Pin branch');
       pin.className = 'pin';
-      const toggleButton = button(entry, name, () => { toggle(prefs.hidden, name); draw(); rebuild(); });
+      const toggleButton = button(entry, name, () => { toggle(prefs.hidden, name); draw(true); rebuild(); });
       toggleButton.className = branches.includes(name) ? 'shown' : 'dim';
     }
   }
@@ -344,13 +368,10 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
   }
   if (data.target && data.target === seeking && rows.has(data.target)) go(rows.get(data.target));
   else if (!data.append) {
-    const initial = visible.find(item => item.id === selected?.id) ?? visible.find(item => item.id === current) ?? visible[0];
+    const initial = visible.find(item => item.id === selected?.id) ?? firstVisible();
     selected = undefined;
     if (initial) go(initial);
-    else {
-      summary.textContent = rows.size ? 'No visible revisions. Check branch filters.' : 'No history';
-      el('review').replaceChildren();
-    }
+    else clearSelection();
   } else graph.focus(selected?.id);
   if (data.target && data.target === seeking && !rows.has(data.target)) status.textContent = 'Revision not found';
 });
