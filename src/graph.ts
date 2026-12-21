@@ -112,6 +112,10 @@ function short(id: string) {
 }
 
 function inspect(item: Revision, base?: string, mode: 'parent' | 'compare' | 'fork' | 'working' = 'parent') {
+  if (!visible.includes(item)) {
+    status.textContent = 'Revision hidden by branch filters';
+    return;
+  }
   if (selected && selected.id !== item.id) back.push(selected.id);
   selected = item;
   const work = mode === 'working';
@@ -240,7 +244,7 @@ function draw(filterChanged = false) {
   branches.sort((a, b) => priority(a) - priority(b) || a.split('/').length - b.split('/').length || a.localeCompare(b));
   const shown = new Set(branches);
   visible = all.filter(row => shown.has(row.branch));
-  if (filterChanged) {
+  if (filterChanged || selected && rows.get(selected.id) === selected) {
     const available = new Set(visible.map(item => item.id));
     const retained = back.filter(id => available.has(id));
     back.splice(0, back.length, ...retained);
@@ -249,6 +253,8 @@ function draw(filterChanged = false) {
       clearSelection();
       const first = firstVisible();
       if (first) inspect(first, first.parentIds[0]);
+    } else if (from && !available.has(from)) {
+      inspect(selected, selected.parentIds[0]);
     }
   }
   if (highlight && !shown.has(highlight)) highlight = undefined;
@@ -366,14 +372,19 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
     load('older', data.target);
     return;
   }
-  if (data.target && data.target === seeking && rows.has(data.target)) go(rows.get(data.target));
+  const target = data.target && data.target === seeking ? data.target : undefined;
+  const destination = target && visible.find(item => item.id === target);
+  if (destination) go(destination);
   else if (!data.append) {
     const initial = visible.find(item => item.id === selected?.id) ?? firstVisible();
     selected = undefined;
     if (initial) go(initial);
     else clearSelection();
   } else graph.focus(selected?.id);
-  if (data.target && data.target === seeking && !rows.has(data.target)) status.textContent = 'Revision not found';
+  if (target && !destination) {
+    seeking = undefined;
+    status.textContent = rows.has(target) ? 'Revision hidden by branch filters' : 'Revision not found';
+  }
 });
 
 search.onfocus = suggestions;
@@ -387,7 +398,12 @@ search.onkeydown = e => {
   if (e.key !== 'Enter') return;
   const term = search.value.trim();
   if (term.startsWith('file:')) return loadFile(term.slice(5));
-  if (!matches.length && more) return load('older', /^cs:\d+$/.test(term) ? term.slice(3) : undefined);
+  const target = /^cs:\d+$/i.test(term) ? term.slice(3) : undefined;
+  if (!matches.length && target && rows.has(target)) {
+    status.textContent = 'Revision hidden by branch filters';
+    return;
+  }
+  if (!matches.length && more) return load('older', target);
   if (!matches.length) return;
   go(matches[(matches.indexOf(selected!) + 1) % matches.length]);
 };
