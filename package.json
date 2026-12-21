@@ -24,9 +24,13 @@
   },
   "contributes": {
     "commands": [
-      { "command": "branchExplorer.open", "title": "Open Horizontal Branch Graph", "icon": "$(git-branch)" }
+      { "command": "branchExplorer.open", "title": "Open Horizontal Branch Graph", "icon": "$(git-branch)" },
+      { "command": "branchExplorer.file", "title": "Show File History in Horizontal Branch Graph" }
     ],
     "menus": {
+      "explorer/context": [
+        { "command": "branchExplorer.file", "when": "resourceScheme == file && !explorerResourceIsFolder", "group": "navigation@9" }
+      ],
       "scm/title": [
         { "command": "branchExplorer.open", "when": "scmProvider == git || scmProvider == plastic", "group": "navigation@1" }
       ]

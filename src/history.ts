@@ -9,23 +9,48 @@ export interface Revision {
   subject: string;
   author: string;
   timestamp: number;
+  badges?: string[];
+  merged?: boolean;
+  localBranch?: boolean;
 }
 
-export interface Change {
+interface Stats {
+  added?: number;
+  deleted?: number;
+}
+
+export interface Change extends Stats {
   uri: Uri;
   originalUri?: Uri;
   modifiedUri?: Uri;
+  status?: string;
 }
+
+export interface FileRow extends Stats {
+  path: string;
+  oldPath?: string;
+  status: string;
+}
+
+export type BranchAction = 'create' | 'switch' | 'merge';
 
 export interface History {
   id: string;
   root: string;
   currentHistoryItemRef?: { revision?: string };
-  read(limit: number): Promise<Revision[]>;
+  readPage(offset: number, limit: number, file?: string): Promise<Revision[]>;
   provideHistoryItemChanges(id: string, parent?: string): Promise<Change[]>;
+  commonAncestor(a: string, b: string): Promise<string | undefined>;
+  branchAction(action: BranchAction, branch: string, id: string): Promise<void>;
 }
 
 export type Update =
-  | { type: 'graph'; items: Revision[]; current?: string; more: boolean }
-  | { type: 'files'; id: string; files: string[] }
-  | { type: 'error'; message: string };
+  | { type: 'graph'; items: Revision[]; current?: string; more: boolean; append: boolean; file?: string; target?: string }
+  | { type: 'files'; key: number; files: FileRow[]; base?: string }
+  | { type: 'error'; message: string; key?: number };
+
+export type Request =
+  | { type: 'refresh' | 'older' | 'all'; target?: string; path?: string }
+  | { type: 'select'; id: string; base?: string; key: number; fork: boolean }
+  | { type: 'open' | 'history'; key: number; index?: number }
+  | { type: 'branch'; id: string; action: BranchAction };

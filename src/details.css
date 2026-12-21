@@ -1,0 +1,31 @@
+#review { margin-top: 16px; font-size: 12px; min-width: 0 }
+#review .review-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 10px }
+#review .review-heading strong { font-size: 13px; font-weight: 600 }
+#review .review-count { font-size: 11px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); border-radius: 10px; padding: 1px 7px }
+#review .review-open { width: 100%; background: var(--vscode-button-background); color: var(--vscode-button-foreground); margin-bottom: 8px }
+#review .review-open:hover { background: var(--vscode-button-hoverBackground) }
+#review .review-toolbar { display: flex; gap: 4px; align-items: center }
+#review .review-toolbar input { width: 100%; min-width: 0; border: 1px solid var(--vscode-input-border, transparent) }
+#review .review-toolbar button { flex-shrink: 0 }
+#review .review-statuses { display: flex; flex-wrap: wrap; gap: 3px; margin: 8px 0 }
+#review [data-status="A"] { color: var(--vscode-gitDecoration-addedResourceForeground, #73c991) }
+#review [data-status="D"] { color: var(--vscode-gitDecoration-deletedResourceForeground, #f14c4c) }
+#review [data-status="M"] { color: var(--vscode-gitDecoration-modifiedResourceForeground, #e2c08d) }
+#review [data-status="R"], #review [data-status="C"] { color: var(--vscode-gitDecoration-renamedResourceForeground, #73c991) }
+#review .review-statuses button { background: transparent; padding: 2px 5px }
+#review .review-statuses button:hover, #review .review-statuses button[aria-pressed="true"] { background: var(--vscode-list-hoverBackground); border-color: var(--vscode-focusBorder) }
+#review .review-list { min-width: 0 }
+#review details > div { padding-left: 9px; border-left: 1px solid var(--vscode-tree-indentGuidesStroke, var(--vscode-panel-border)) }
+#review summary { cursor: pointer; height: 24px; line-height: 24px; color: var(--vscode-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+#review summary:hover, #review .review-row:hover, #review .review-row:focus-within { background: var(--vscode-list-hoverBackground) }
+#review .review-row { display: flex; align-items: center; min-width: 0; min-height: 26px; position: relative }
+#review .review-entry { flex: 1; display: flex; align-items: center; gap: 5px; min-width: 0; text-align: left; background: transparent; color: inherit; padding: 3px 1px; border-radius: 0 }
+#review .review-label { display: flex; flex-direction: column; flex: 1; min-width: 0; overflow: hidden }
+#review .review-label > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis }
+#review .review-label small { font-size: 10px; color: var(--vscode-descriptionForeground) }
+#review .review-stats { display: flex; gap: 3px; white-space: nowrap; font-size: 10px }
+#review .review-status { flex-shrink: 0; width: 12px; text-align: center; font-weight: 600 }
+#review .review-actions { display: flex; flex-shrink: 0; visibility: hidden }
+#review .review-row:hover .review-actions, #review .review-row:focus-within .review-actions { visibility: visible }
+#review .review-actions button { padding: 1px 3px; font-size: 14px; color: var(--vscode-icon-foreground); background: transparent; border-radius: 3px }
+#review .review-actions button:hover { background: var(--vscode-toolbar-hoverBackground) }

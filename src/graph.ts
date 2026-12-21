@@ -1,203 +1,434 @@
 import './graph.css';
-import type { Revision, Update } from './history';
+import { chart } from './chart';
+import { review } from './details';
+import type { Request, Revision, Update } from './history';
 
-declare function acquireVsCodeApi(): { postMessage(data: object): void };
-const api = acquireVsCodeApi();
-const element = (selector: string) => document.querySelector<HTMLElement>(selector)!;
-const canvas = element('#canvas');
-const viewport = element('section');
-const search = document.querySelector('input')!;
-const status = element('footer');
-const open = document.querySelector<HTMLButtonElement>('#open')!;
-let rows: Revision[] = [];
-let current: string | undefined;
-let selected: Revision | undefined;
-let spacing = 58;
-const height = 88;
-const positions = new Map<string, { x: number; y: number }>();
-
-function svg<K extends keyof SVGElementTagNameMap>(tag: K, attrs: Record<string, string | number>, text = '') {
-  const node = document.createElementNS('http://www.w3.org/2000/svg', tag);
-  for (const [key, value] of Object.entries(attrs)) node.setAttribute(key, String(value));
-  node.textContent = text;
-  return node;
+interface Preferences {
+  pins: string[];
+  hidden: string[];
+  hideMerged: boolean;
+  zoom: number;
+  width?: number;
+  details: boolean;
 }
 
-function label(parent: HTMLElement, tag: string, text: string) {
+declare function acquireVsCodeApi(): {
+  postMessage(data: Request): void;
+  getState(): Preferences | undefined;
+  setState(state: Preferences): void;
+};
+const api = acquireVsCodeApi();
+const prefs: Preferences = api.getState() ?? { pins: [], hidden: [], hideMerged: false, zoom: 106, details: true };
+const el = (id: string) => document.getElementById(id)!;
+const search = el('search') as HTMLInputElement;
+const aside = document.querySelector('aside')!;
+const summary = el('summary');
+const results = el('results');
+const menu = el('filtersMenu');
+const status = document.querySelector('footer')!;
+const rows = new Map<string, Revision>();
+let current: string | undefined;
+let selected: Revision | undefined;
+let from: string | undefined;
+let anchor: string | undefined;
+let highlight: string | undefined;
+let scope = 'All';
+let file: string | undefined;
+let key = 0;
+let more = false;
+let seeking: string | undefined;
+let visible: Revision[] = [];
+let branches: string[] = [];
+let matches: Revision[] = [];
+const back: string[] = [];
+const graph = chart(choose, () => send({ type: 'open', key }), name => {
+  highlight = highlight === name ? undefined : name;
+  draw();
+}, zoom => { prefs.zoom = zoom; save(); }, prefs.zoom);
+
+function save() { api.setState(prefs); }
+function send(message: Request) { api.postMessage(message); }
+function text(parent: HTMLElement, tag: string, content: string) {
   const node = document.createElement(tag);
-  node.textContent = text;
+  node.textContent = content;
   parent.append(node);
   return node;
 }
-
-function focus(id?: string) {
-  const point = id && positions.get(id);
-  if (!point) return;
-  const visibleWidth = viewport.clientWidth - element('.lanes').offsetWidth;
-  viewport.scrollTo(point.x - visibleWidth / 2, point.y - viewport.clientHeight / 2);
+function button(parent: HTMLElement, label: string, run: () => void, title = label) {
+  const node = text(parent, 'button', label);
+  node.onclick = run;
+  node.title = title;
+  return node;
+}
+function toggle(list: string[], value: string) {
+  const index = list.indexOf(value);
+  if (index < 0) list.push(value);
+  else list.splice(index, 1);
+  save();
 }
 
-function select(item: Revision, center = false) {
-  selected = item;
-  for (const dot of canvas.querySelectorAll('.dot')) {
-    dot.classList.toggle('selected', dot.getAttribute('data-id') === item.id);
-  }
-  const summary = element('#summary');
+function showDetails(show: boolean) {
+  prefs.details = show;
+  aside.hidden = el('resize').hidden = !show;
+  el('details').setAttribute('aria-pressed', String(show));
+  save();
+}
+
+function describe(item: Revision) {
   summary.replaceChildren();
-  label(summary, 'h2', item.displayId);
-  label(summary, 'strong', item.branch);
-  label(summary, 'p', item.author + ' · ' + new Date(item.timestamp).toLocaleString());
-  label(summary, 'article', item.message);
-  element('#files').textContent = 'Loading files…';
-  open.disabled = true;
-  api.postMessage({ type: 'select', id: item.id });
-  if (center) focus(item.id);
+  aside.scrollTop = 0;
+  const head = text(summary, 'div', '');
+  head.className = 'title';
+  text(head, 'strong', item.displayId);
+  button(head, 'Copy ID', async () => {
+    try {
+      await navigator.clipboard.writeText(item.id);
+      status.textContent = 'Copied ' + item.displayId;
+    } catch (error) {
+      status.textContent = String(error);
+    }
+  });
+  text(summary, 'b', item.branch);
+  const badges = item.badges?.filter(b => b !== item.branch);
+  if (badges?.length) text(summary, 'small', badges.join(' · '));
+  text(summary, 'p', item.author + ' · ' + new Date(item.timestamp).toLocaleString());
+  text(summary, 'article', item.message);
+  const actions = document.createElement('details');
+  summary.append(actions);
+  text(actions, 'summary', 'Branch actions');
+  button(actions, 'Create branch', () => send({ type: 'branch', action: 'create', id: item.id }));
+  if (item.localBranch && item.id !== current) {
+    button(actions, 'Switch', () => send({ type: 'branch', action: 'switch', id: item.id }));
+    button(actions, 'Merge into current', () => send({ type: 'branch', action: 'merge', id: item.id }));
+  }
 }
 
-function render() {
-  const branches = [...new Set(rows.map(item => item.branch))].sort((a, b) =>
-    a.split('/').length - b.split('/').length || a.localeCompare(b));
-  const lane = new Map(branches.map((b, index) => [b, 74 + index * height]));
-  const width = 100 + spacing * rows.length;
-  const graph = svg('svg', { width, height: branches.length * height + 40 });
-  const ordered = rows.slice().reverse();
-  positions.clear();
-  const spans = new Map<string, { start: number; end: number }>();
-  let day = '';
-  for (const [index, item] of ordered.entries()) {
-    const x = 56 + index * spacing;
-    const y = lane.get(item.branch)!;
-    positions.set(item.id, { x, y });
-    const start = spans.get(item.branch)?.start ?? x;
-    spans.set(item.branch, { start, end: x });
-    const date = new Date(item.timestamp).toLocaleDateString();
-    if (date !== day) {
-      graph.append(svg('line', { x1: x - 24, x2: x - 24, y1: 0, y2: '100%', class: 'day' }),
-        svg('text', { x: x - 16, y: 16, class: 'date' }, date));
-      day = date;
+function short(id: string) {
+  return rows.get(id)?.displayId ?? id.slice(0, 8);
+}
+
+function inspect(item: Revision, base?: string, mode: 'parent' | 'compare' | 'fork' | 'working' = 'parent') {
+  if (selected && selected.id !== item.id) back.push(selected.id);
+  selected = item;
+  const work = mode === 'working';
+  from = mode === 'compare' || mode === 'fork' ? base : undefined;
+  graph.update({ selected: item.id, base: from ?? anchor });
+  el('back').toggleAttribute('disabled', !back.length);
+  describe(item);
+  const bar = text(summary, 'div', '');
+  bar.className = 'comparison';
+  const caption = text(bar, 'strong', work ? item.displayId + ' → Working files' :
+    base ? short(base) + ' → ' + item.displayId : 'Initial revision');
+  caption.id = 'range';
+  if (from && base) {
+    const start = rows.get(base)!;
+    button(bar, 'Swap', () => { inspect(start, item.id, 'compare'); graph.focus(start.id); });
+    button(bar, mode === 'fork' ? 'Direct' : 'From fork', () => inspect(item, base, mode === 'fork' ? 'compare' : 'fork'));
+  } else if (!work) {
+    if (item.parentIds.length > 1) {
+      const parents = document.createElement('select');
+      item.parentIds.forEach((id, i) => parents.add(new Option('Parent ' + (i + 1) + ' · ' + short(id), id)));
+      parents.value = base!;
+      parents.onchange = () => inspect(item, parents.value);
+      bar.append(parents);
+    }
+    button(bar, anchor ? 'Cancel start' : 'Compare from here', () => {
+      anchor = anchor ? undefined : item.id;
+      inspect(item, base);
+      if (anchor) status.textContent = 'Select the other revision · Esc to cancel';
+    });
+    button(bar, 'Working files', () => { anchor = undefined; inspect(item, item.id, 'working'); });
+  }
+  if (from || work) button(bar, 'Clear', () => choose(item));
+  el('review').textContent = 'Loading changes…';
+  send({ type: 'select', id: work ? 'WORKTREE' : item.id, base, key: ++key, fork: mode === 'fork' });
+}
+
+function choose(item: Revision, compare = false) {
+  seeking = undefined;
+  const start = anchor ?? (compare ? from ?? selected?.id : undefined);
+  anchor = undefined;
+  if (compare || start) showDetails(true);
+  if (start && start !== item.id) inspect(item, start, 'compare');
+  else inspect(item, item.parentIds[0]);
+  results.hidden = menu.hidden = true;
+}
+
+function go(item?: Revision, compare = false) {
+  if (!item) return;
+  choose(item, compare);
+  graph.focus(item.id);
+}
+
+function query() {
+  const terms = search.value.trim().toLowerCase().match(/(?:[^\s"]+|"[^"]*")+/g) ?? [];
+  const filters = terms.map(term => {
+    const value = term.replaceAll('"', '');
+    const arg = value.slice(value.indexOf(':') + 1);
+    if (value.startsWith('merge:')) return (item: Revision) => (item.parentIds.length > 1) === (arg === 'true');
+    if (value.startsWith('cs:')) return (item: Revision) => item.displayId === value;
+    if (value.startsWith('after:')) return (item: Revision) => item.timestamp >= Date.parse(arg + 'T00:00');
+    if (value.startsWith('before:')) return (item: Revision) => item.timestamp < Date.parse(arg + 'T00:00');
+    if (value.startsWith('author:')) return (item: Revision) => item.author.toLowerCase().includes(arg);
+    if (value.startsWith('branch:')) return (item: Revision) => item.branch.toLowerCase().includes(arg);
+    return (item: Revision) => [item.id, item.message, item.branch, item.author, ...(item.badges ?? [])]
+      .some(s => s.toLowerCase().includes(value));
+  });
+  matches = filters.length ? visible.filter(item => filters.every(test => test(item))) : [];
+  status.textContent = (filters.length ? matches.length + ' matches · ' : '') + visible.length + ' revisions · ' +
+    branches.length + ' branches' + (more ? ' · more available' : '') + '    |    Shift + click to compare';
+  return filters.length ? new Set(matches.map(item => item.id)) : undefined;
+}
+
+function suggestions() {
+  results.replaceChildren();
+  results.hidden = false;
+  const name = search.value.trim();
+  if (name.startsWith('file:')) {
+    button(results, 'Open history for ' + name.slice(5), () => loadFile(name.slice(5)));
+    return;
+  }
+  if (!name) {
+    text(results, 'p', 'author:  ·  branch:  ·  merge:true  ·  after:YYYY-MM-DD  ·  before:YYYY-MM-DD  ·  cs:  ·  file:path');
+    return;
+  }
+  for (const item of matches.slice(0, 40)) {
+    button(results, item.displayId + '   ' + item.branch + '   ·   ' + item.subject, () => go(item));
+  }
+  if (!matches.length) text(results, 'p', 'No matches in visible history');
+  if (more) button(results, 'Search older revisions', () => load('older'));
+}
+
+function draw() {
+  const all = [...rows.values()];
+  const tips = new Map<string, Revision>();
+  for (const row of all) if (!tips.has(row.branch)) tips.set(row.branch, row);
+  const merged = new Set(all.filter(row => row.merged).map(row => row.branch));
+  const main = rows.get(current ?? '')?.branch;
+  const active = highlight ?? selected?.branch ?? main;
+  const related = new Set([active]);
+  for (const row of all) for (const [index, parent] of row.parentIds.entries()) {
+    const source = rows.get(parent);
+    if (!source || source.branch === row.branch) continue;
+    if (row.branch === active) related.add(source.branch);
+    if (source.branch === active) related.add(row.branch);
+    if (index > 0 && tips.get(source.branch) === source) merged.add(source.branch);
+  }
+  branches = [...tips.keys()].filter(name => !prefs.hidden.includes(name) &&
+    !(prefs.hideMerged && name !== main && merged.has(name)) &&
+    (scope === 'All' || (scope === 'Current' ? name === main : related.has(name))));
+  const priority = (name: string) => prefs.pins.includes(name) ? 0 : name === main ? 1 : 2;
+  branches.sort((a, b) => priority(a) - priority(b) || a.split('/').length - b.split('/').length || a.localeCompare(b));
+  const shown = new Set(branches);
+  visible = all.filter(row => shown.has(row.branch));
+  if (highlight && !shown.has(highlight)) highlight = undefined;
+  graph.draw({ rows: visible.slice().reverse(), branches, pins: prefs.pins, current, selected: selected?.id,
+    base: from ?? anchor, matches: query(), highlight });
+  el('filters').textContent = 'Branches · ' + branches.length + (branches.length < tips.size ? '/' + tips.size : '');
+}
+
+function branchMenu() {
+  menu.replaceChildren();
+  const filter = document.createElement('input');
+  filter.placeholder = 'Filter branches';
+  menu.append(filter);
+  const options = text(menu, 'div', '');
+  for (const name of ['All', 'Current', 'Related']) {
+    const option = button(options, name, () => {
+      scope = name;
+      prefs.hidden = [];
+      highlight = undefined;
+      if (scope === 'All') prefs.hideMerged = false;
+      save();
+      draw();
+      branchMenu();
+      graph.focus(scope === 'Current' ? current : selected?.id);
+    });
+    option.setAttribute('aria-pressed', String(scope === name));
+  }
+  const hide = button(options, 'Hide merged', () => { prefs.hideMerged = !prefs.hideMerged; save(); draw(); branchMenu(); });
+  hide.setAttribute('aria-pressed', String(prefs.hideMerged));
+  const list = text(menu, 'div', '');
+  function rebuild() {
+    list.replaceChildren();
+    const names = new Set([...rows.values()].map(row => row.branch));
+    const groups = new Map<string, HTMLElement>();
+    for (const name of [...names].sort()) {
+      if (!name.toLowerCase().includes(filter.value.toLowerCase())) continue;
+      const prefix = name.slice(0, Math.max(0, name.lastIndexOf('/')));
+      if (prefix && !groups.has(prefix)) {
+        const group = document.createElement('details');
+        group.open = true;
+        text(group, 'summary', prefix);
+        list.append(group);
+        groups.set(prefix, group);
+      }
+      const entry = text(groups.get(prefix) ?? list, 'div', '');
+      const pin = button(entry, prefs.pins.includes(name) ? '★' : '☆', () => { toggle(prefs.pins, name); draw(); rebuild(); }, 'Pin branch');
+      pin.className = 'pin';
+      const toggleButton = button(entry, name, () => { toggle(prefs.hidden, name); draw(); rebuild(); });
+      toggleButton.className = branches.includes(name) ? 'shown' : 'dim';
     }
   }
-  const labels = document.createElement('div');
-  labels.className = 'lanes';
-  for (const branch of branches) {
-    const { start, end } = spans.get(branch)!;
-    const y = lane.get(branch)!;
-    graph.append(svg('rect', { x: start - 18, y: y - 5, width: end - start + 36, height: 10, rx: 5, class: 'rail' }));
-    const name = label(labels, 'div', branch.split('/').pop() || branch);
-    name.title = branch;
-  }
-  for (const item of ordered) {
-    const to = positions.get(item.id)!;
-    item.parentIds.forEach((id, index) => {
-      const from = positions.get(id);
-      if (!from || from.y === to.y) return;
-      const mid = (to.x + from.x) / 2;
-      graph.append(svg('path', {
-        d: `M${from.x} ${from.y} C${mid} ${from.y}, ${mid} ${to.y}, ${to.x} ${to.y}`,
-        class: index === 0 ? 'fork' : 'merge',
-      }));
-    });
-  }
-  for (const item of ordered) {
-    const { x, y } = positions.get(item.id)!;
-    const title = item.displayId + ' · ' + item.subject + '\n' + item.author + ' · ' + item.branch;
-    const dot = svg('g', { transform: `translate(${x} ${y})`, class: 'dot', tabindex: 0, role: 'button',
-      'aria-label': title, 'data-id': item.id });
-    dot.classList.toggle('selected', selected?.id === item.id);
-    dot.append(svg('title', {}, title));
-    if (current === item.id) dot.append(svg('circle', { r: 18, class: 'workspace' }));
-    const initials = item.author.split('@')[0].split(/[ ._-]+/).map(s => s[0]).join('').slice(0, 2).toUpperCase();
-    const color = Array.from(item.author).reduce((sum, letter) => sum + letter.charCodeAt(0), 0) % 4;
-    dot.append(svg('circle', { r: 13, class: 'avatar author' + color }),
-      svg('text', { y: 4, class: 'initials' }, initials || '·'));
-    const max = Math.floor(spacing / 11);
-    const caption = item.subject.length > max ? item.subject.slice(0, max - 1) + '…' : item.subject;
-    dot.append(svg('text', { y: -23, class: 'id' }, item.displayId),
-      svg('text', { y: 31, class: 'caption' }, caption));
-    dot.onclick = () => select(item);
-    dot.ondblclick = () => api.postMessage({ type: 'open', id: item.id });
-    dot.onkeydown = e => { if (e.key === 'Enter') select(item); };
-    graph.append(dot);
-  }
-  canvas.replaceChildren(labels, graph);
-  highlight();
+  filter.oninput = rebuild;
+  rebuild();
 }
 
-function highlight() {
-  const query = search.value.toLowerCase().trim();
-  const matches = rows.filter(item =>
-    [item.branch, item.author, item.message, item.displayId, item.id].some(s => s.toLowerCase().includes(query)));
-  const ids = new Set(matches.map(item => item.id));
-  for (const dot of canvas.querySelectorAll('.dot')) dot.classList.toggle('dim', !ids.has(dot.getAttribute('data-id')!));
-  status.textContent = (query ? matches.length + ' matches · ' : '') + rows.length + ' changesets';
-  return matches;
+function load(type: 'refresh' | 'older' | 'all', target?: string) {
+  seeking = target;
+  status.textContent = target ? 'Finding revision · Esc to stop' : 'Loading history…';
+  send({ type, target });
 }
 
-function request(type: string) {
-  status.textContent = 'Loading history…';
-  api.postMessage({ type });
+function loadFile(name: string) {
+  if (!name.trim()) return;
+  search.value = '';
+  results.hidden = true;
+  send({ type: 'refresh', path: name.trim() });
 }
 
 window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
   if (data.type === 'error') {
+    if (data.key !== undefined && data.key !== key) return;
     status.textContent = data.message;
-    if (open.disabled) element('#files').textContent = '';
+    if (data.key !== undefined && !el('review').childElementCount) el('review').textContent = data.message;
     return;
   }
   if (data.type === 'files') {
-    if (data.id !== selected?.id) return;
-    const list = element('#files');
-    list.replaceChildren();
-    open.disabled = !data.files.length;
-    label(list, 'h3', 'Files · ' + data.files.length);
-    data.files.forEach((file, index) => {
-      const button = label(list, 'button', file.split(/[\\/]/).pop()!);
-      button.title = file;
-      button.onclick = () => api.postMessage({ type: 'open', id: data.id, index });
-    });
+    if (data.key !== key) return;
+    if (from && data.base && data.base !== from) {
+      el('range').textContent = 'Fork ' + short(data.base) + ' → ' + selected!.displayId;
+      graph.update({ base: data.base });
+    }
+    review(data.files, index => send({ type: 'open', key, index }), index => send({ type: 'history', key, index }));
     return;
   }
-  rows = data.items;
-  current = data.current;
-  element('#older').hidden = !data.more;
-  const initial = rows.find(item => item.id === selected?.id) ?? rows.find(item => item.id === current) ?? rows[0];
-  render();
-  if (initial) select(initial, true);
-  else {
-    selected = undefined;
-    open.disabled = true;
-    element('#summary').textContent = 'No history';
-    element('#files').replaceChildren();
+  const changedFile = file !== data.file;
+  if (!data.append) {
+    rows.clear();
+    back.length = 0;
+    anchor = from = undefined;
   }
+  for (const row of data.items) rows.set(row.id, row);
+  current = data.current;
+  more = data.more;
+  file = data.file;
+  if (changedFile) {
+    scope = 'All';
+    search.value = '';
+    results.hidden = true;
+  }
+  const banner = el('scope');
+  banner.hidden = !file;
+  banner.replaceChildren();
+  if (file) {
+    text(banner, 'strong', file);
+    button(banner, 'All history ×', () => load('all'));
+  }
+  el('older').hidden = !more;
+  menu.hidden = true;
+  draw();
+  if (changedFile && prefs.zoom < 70) graph.resetZoom();
+  if (!results.hidden) suggestions();
+  if (data.target && data.target === seeking && !rows.has(data.target) && more) {
+    load('older', data.target);
+    return;
+  }
+  if (data.target && data.target === seeking && rows.has(data.target)) go(rows.get(data.target));
+  else if (!data.append) {
+    const initial = visible.find(item => item.id === selected?.id) ?? visible.find(item => item.id === current) ?? visible[0];
+    selected = undefined;
+    if (initial) go(initial);
+    else {
+      summary.textContent = rows.size ? 'No visible revisions. Check branch filters.' : 'No history';
+      el('review').replaceChildren();
+    }
+  } else graph.focus(selected?.id);
+  if (data.target && data.target === seeking && !rows.has(data.target)) status.textContent = 'Revision not found';
 });
 
-search.oninput = () => focus(highlight()[0]?.id);
+search.onfocus = suggestions;
+search.oninput = () => {
+  seeking = undefined;
+  graph.update({ matches: query() });
+  suggestions();
+  graph.focus(matches[0]?.id);
+};
 search.onkeydown = e => {
   if (e.key !== 'Enter') return;
-  const matches = highlight();
-  if (matches.length) select(matches[(matches.indexOf(selected!) + 1) % matches.length], true);
+  const term = search.value.trim();
+  if (term.startsWith('file:')) return loadFile(term.slice(5));
+  if (!matches.length && more) return load('older', /^cs:\d+$/.test(term) ? term.slice(3) : undefined);
+  if (!matches.length) return;
+  go(matches[(matches.indexOf(selected!) + 1) % matches.length]);
 };
-element('#refresh').onclick = () => request('refresh');
-element('#older').onclick = () => request('older');
-element('#home').onclick = () => {
-  const item = rows.find(row => row.id === current);
-  if (item) select(item, true);
-  else status.textContent = 'Workspace revision outside loaded history';
+el('refresh').onclick = () => load('refresh');
+el('older').onclick = () => load('older');
+el('home').onclick = () => {
+  prefs.hidden = [];
+  prefs.hideMerged = false;
+  scope = 'All';
+  highlight = undefined;
+  search.value = '';
+  save();
+  if (file) load('all', current);
+  else if (current && !rows.has(current) && more) load('older', current);
+  else { draw(); go(rows.get(current ?? '')); }
 };
-open.onclick = () => api.postMessage({ type: 'open', id: selected?.id });
-element('#details').onclick = () => { element('aside').hidden = !element('aside').hidden; };
-for (const [key, delta] of [['in', 14], ['out', -14]] as const) {
-  element('#' + key).onclick = () => {
-    spacing = Math.min(170, Math.max(44, spacing + delta));
-    render();
-    focus(selected?.id);
-  };
-}
-viewport.onpointerdown = e => {
-  if ((e.target as Element).closest('.dot') || e.button !== 0) return;
-  viewport.setPointerCapture(e.pointerId);
+el('details').onclick = () => showDetails(!prefs.details);
+el('back').onclick = () => {
+  const old = rows.get(back.pop()!);
+  selected = undefined;
+  go(old);
 };
-viewport.onpointermove = e => {
-  if (viewport.hasPointerCapture(e.pointerId)) viewport.scrollBy(-e.movementX, -e.movementY);
+el('filters').onclick = () => {
+  results.hidden = true;
+  menu.hidden = !menu.hidden;
+  if (!menu.hidden) branchMenu();
 };
-request('refresh');
+document.addEventListener('pointerdown', e => {
+  const target = e.target as HTMLElement;
+  if (!target.closest('#filtersMenu,#filters')) menu.hidden = true;
+  if (!target.closest('#results,#search')) results.hidden = true;
+});
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
+    e.preventDefault(); search.focus(); search.select(); return;
+  }
+  if (e.key === 'Escape') {
+    seeking = undefined;
+    search.value = '';
+    search.blur();
+    menu.hidden = results.hidden = true;
+    anchor = highlight = undefined;
+    draw();
+    if (selected) choose(selected);
+    return;
+  }
+  if ((e.target as Element).closest('input,select,textarea,button:not(.dot),summary')) return;
+  if (e.key === 'Home') el('home').click();
+  else if (e.key === 'Enter' && selected) send({ type: 'open', key });
+  else if (e.key.startsWith('Arrow') && selected) {
+    const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? 1 : -1;
+    const row = selected;
+    const same = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
+    const lane = branches[branches.indexOf(row.branch) - step];
+    const candidates = visible.filter(r => r.branch === (same ? row.branch : lane));
+    const next = same ? candidates[candidates.indexOf(row) + step] :
+      candidates.sort((a, b) => Math.abs(a.timestamp - row.timestamp) - Math.abs(b.timestamp - row.timestamp))[0];
+    go(next, e.shiftKey);
+  } else return;
+  e.preventDefault();
+});
+
+const handle = el('resize');
+handle.onpointerdown = e => handle.setPointerCapture(e.pointerId);
+handle.onpointermove = e => {
+  if (!handle.hasPointerCapture(e.pointerId)) return;
+  prefs.width = Math.max(250, Math.min(innerWidth * .6, innerWidth - e.clientX));
+  aside.style.width = prefs.width + 'px';
+};
+handle.onpointerup = save;
+if (prefs.width) aside.style.width = prefs.width + 'px';
+showDetails(prefs.details);
+load('refresh');

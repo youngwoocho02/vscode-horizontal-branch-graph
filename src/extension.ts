@@ -1,7 +1,8 @@
 import * as vscode from 'vscode';
 import * as path from 'path';
 import { GitExtension, GitHistory } from './git';
-import { Change, History, Revision, Update } from './history';
+import { PlasticHistory, PlasticSource } from './plastic';
+import { Change, FileRow, History, Revision, Update, Request } from './history';
 
 async function repositories(): Promise<History[]> {
   const sources: History[] = [];
@@ -10,75 +11,165 @@ async function repositories(): Promise<History[]> {
     const extension = await git.activate();
     if (extension.enabled) {
       const api = extension.getAPI(1);
+      if (api.state === 'uninitialized') {
+        await new Promise<void>(resolve => {
+          const listener = api.onDidChangeState(() => { listener.dispose(); resolve(); });
+        });
+      }
       for (const repo of api.repositories) sources.push(new GitHistory(api, repo));
     }
   }
-  const plastic = vscode.extensions.getExtension<{ history?: History }>('fedtop.plastic-scm-diff-viewer');
+  const plastic = vscode.extensions.getExtension<{ history?: PlasticSource }>('fedtop.plastic-scm-diff-viewer');
   if (plastic && (plastic.isActive || (await vscode.workspace.findFiles('**/.plastic/*', null, 1)).length)) {
     const source = (await plastic.activate())?.history;
-    if (source) sources.push(source);
+    if (source) sources.push(new PlasticHistory(source));
   }
   return sources;
 }
 
-function showGraph(context: vscode.ExtensionContext, history: History): vscode.WebviewPanel {
+
+function relative(root: string, file: string) {
+  return path.relative(root, file).split(path.sep).join('/');
+}
+
+function inside(root: string, file: string) {
+  const name = relative(root, file);
+  return name && name !== '..' && !name.startsWith('../') && !path.isAbsolute(name);
+}
+
+function fileRow(root: string, change: Change): FileRow {
+  const { uri, originalUri, modifiedUri, added, deleted } = change;
+  const name = relative(root, uri.fsPath);
+  const oldPath = originalUri && relative(root, originalUri.fsPath);
+  const moved = oldPath && oldPath !== name && modifiedUri;
+  const status = change.status ?? (!originalUri ? 'A' : !modifiedUri ? 'D' : moved ? 'R' : 'M');
+  return { path: name, oldPath: moved ? oldPath : undefined, status, added, deleted };
+}
+
+async function changeBranch(history: History, item: Revision, action: string) {
+  if (action !== 'create' && action !== 'switch' && action !== 'merge') return false;
+  if (action !== 'create' && !item.localBranch) return false;
+  const creating = action === 'create';
+  const name = creating ? (await vscode.window.showInputBox({ prompt: 'New branch at ' + item.displayId,
+    value: item.branch.startsWith('/') ? item.branch + '/' : '' }))?.trim() : item.branch;
+  if (!name) return false;
+  const prompt = creating ? 'Create ' + name + ' at ' + item.displayId
+    : action === 'switch' ? 'Switch the workspace to ' + name : 'Merge ' + name + ' into the current branch';
+  const accept = action[0].toUpperCase() + action.slice(1);
+  if (await vscode.window.showWarningMessage(prompt + '?', { modal: true, detail: history.root }, accept) !== accept) return false;
+  await history.branchAction(action, name, item.id);
+  return true;
+}
+
+async function resolveFile(root: string, name: string) {
+  if (/[\\/]/.test(name)) return path.resolve(root, name);
+  const matches = await vscode.workspace.findFiles(new vscode.RelativePattern(root, '**/' + name), undefined, 100);
+  const paths = matches.filter(uri => path.basename(uri.fsPath) === name).map(uri => relative(root, uri.fsPath));
+  if (paths.length < 2) return path.resolve(root, paths[0] ?? name);
+  const selected = await vscode.window.showQuickPick(paths, { title: 'Select file history' });
+  return selected && path.resolve(root, selected);
+}
+
+function showGraph(context: vscode.ExtensionContext, history: History, initialFile?: string) {
   const dist = vscode.Uri.joinPath(context.extensionUri, 'dist');
   const panel = vscode.window.createWebviewPanel('branchExplorer', 'Branches · ' + path.basename(history.root),
     vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [dist], retainContextWhenHidden: true });
   const view = panel.webview;
   const asset = (name: string) => view.asWebviewUri(vscode.Uri.joinPath(dist, name));
   const send = (message: Update) => view.postMessage(message);
-  let items: Revision[] = [];
-  type Selection = { item: Revision; files: Promise<Change[]> };
-  let selection: Selection | undefined;
-  let limit = 50;
+  const items = new Map<string, Revision>();
+  let file = initialFile;
   let busy = false;
+  let selection: { key: number; comparison: Promise<{ title: string; changes: Change[]; from?: string }> } | undefined;
 
-  view.onDidReceiveMessage(async request => {
-    let active: Selection | undefined;
+  async function read(append: boolean, target?: string) {
+    const size = 50;
+    const page = await history.readPage(append ? items.size : 0, size, file);
+    if (!append) {
+      items.clear();
+      selection = undefined;
+    }
+    const prior = items.size;
+    for (const item of page) items.set(item.id, item);
+    await send({ type: 'graph', items: page, current: history.currentHistoryItemRef?.revision,
+      append, target, file: file && relative(history.root, file), more: page.length === size && items.size > prior });
+  }
+
+  async function load(name?: string, append = false, target?: string) {
+    if (busy) throw Error('History is still loading');
+    if (name && !inside(history.root, name)) throw Error('Select a file in this repository');
+    busy = true;
+    const before = file;
+    file = name;
     try {
-      if (request.type === 'refresh' || request.type === 'older') {
-        if (busy) return;
-        busy = true;
-        try {
-          const count = request.type === 'older' ? Math.min(limit + 50, 1000) : limit;
-          const page = await history.read(count + 1);
-          limit = count;
-          items = page.slice(0, limit);
-          selection = undefined;
-          await send({ type: 'graph', items, current: history.currentHistoryItemRef?.revision,
-            more: page.length > limit && limit < 1000 });
-        } finally {
-          busy = false;
+      await read(append, target);
+    } catch (error) {
+      file = before;
+      throw error;
+    } finally {
+      busy = false;
+    }
+  }
+
+  view.onDidReceiveMessage(async (request: Request) => {
+    const key = 'key' in request ? request.key : undefined;
+    try {
+      switch (request.type) {
+        case 'refresh':
+        case 'all':
+        case 'older': {
+          const next = request.path ? await resolveFile(history.root, request.path) : request.type === 'all' ? undefined : file;
+          if (request.path && !next) return;
+          await load(next, request.type === 'older', request.target);
+          return;
         }
-        return;
-      }
-      const item = items.find(row => row.id === request.id);
-      if (!item) return;
-      if (selection?.item !== item) {
-        selection = { item, files: history.provideHistoryItemChanges(item.id, item.parentIds[0]) };
-      }
-      active = selection;
-      const changes = await active.files;
-      if (selection !== active) return;
-      if (request.type === 'select') {
-        await send({ type: 'files', id: item.id, files: changes.map(c => path.relative(history.root, c.uri.fsPath)) });
-      } else if (request.type === 'open') {
-        if (request.index !== undefined && (!Number.isInteger(request.index) || request.index < 0)) return;
-        const resources = request.index === undefined ? changes : changes.slice(request.index, request.index + 1);
-        if (!resources.length) return;
-        const title = item.displayId + ' · ' + item.subject;
-        const file = resources[0];
-        if (request.index !== undefined && file.originalUri && file.modifiedUri) {
-          await vscode.commands.executeCommand('vscode.diff', file.originalUri, file.modifiedUri, title);
-        } else {
-          await vscode.commands.executeCommand('_workbench.openMultiDiffEditor', { title, resources });
+        case 'branch': {
+          const item = items.get(request.id);
+          if (item && await changeBranch(history, item, request.action)) await load(file);
+          return;
+        }
+        case 'select': {
+          const { id, base, key, fork } = request;
+          const item = items.get(id);
+          const reference = base && items.get(base);
+          const worktree = id === 'WORKTREE';
+          if (!item && !(worktree && reference)) return;
+          if (base && !reference && !item?.parentIds.includes(base)) throw Error('Unknown comparison base');
+          const start = fork && reference ? history.commonAncestor(reference.id, id) : Promise.resolve(base);
+          const comparison = start.then(async from => {
+            if (fork && !from) throw Error('No common ancestor');
+            const prefix = from ? (items.get(from)?.displayId ?? from.slice(0, 8)) + ' → ' : '';
+            const title = prefix + (item ? item.displayId + ' · ' + item.subject : 'Working files');
+            const changes = await history.provideHistoryItemChanges(id, from);
+            return { title, changes, from };
+          });
+          const active = selection = { key, comparison };
+          const { changes, from } = await comparison;
+          if (selection !== active) return;
+          await send({ type: 'files', key, base: from, files: changes.map(c => fileRow(history.root, c)) });
+          return;
+        }
+        case 'history':
+        case 'open': {
+          const active = selection;
+          if (!active || active.key !== key) return;
+          const { changes, title } = await active.comparison;
+          if (selection !== active) return;
+          const index = request.index;
+          if (index !== undefined && (!Number.isInteger(index) || !changes[index])) return;
+          const single = index === undefined ? undefined : changes[index];
+          if (request.type === 'history') {
+            if (single) await load(single.uri.fsPath);
+          } else if (single?.originalUri && single.modifiedUri) {
+            await vscode.commands.executeCommand('vscode.diff', single.originalUri, single.modifiedUri, title, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+          } else if (changes.length) {
+            await vscode.commands.executeCommand('_workbench.openMultiDiffEditor', { title, resources: single ? [single] : changes });
+          }
         }
       }
     } catch (error) {
-      if (active && selection !== active) return;
-      if (active) selection = undefined;
-      await send({ type: 'error', message: String(error) });
+      if (key !== undefined && selection?.key !== key) return;
+      await send({ type: 'error', message: String(error), key });
     }
   });
   view.html = `<!doctype html><html><head>
@@ -86,20 +177,24 @@ function showGraph(context: vscode.ExtensionContext, history: History): vscode.W
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${view.cspSource}; style-src ${view.cspSource}">
     <link rel="stylesheet" href="${asset('graph.css')}"></head>
     <body><header>
-    <button id="refresh" title="Refresh history">↻</button><button id="older">Load older</button>
-    <input type="search" placeholder="Find branch, author, change…" aria-label="Search loaded history">
-    <button id="home">Workspace</button><button id="out" aria-label="Zoom out">−</button>
-    <button id="in" aria-label="Zoom in">+</button><button id="details">Details</button>
-    </header><main><section><div id="canvas"></div></section>
-    <aside><div id="summary"></div><button id="open" disabled>Open Changes</button><div id="files"></div></aside></main>
+      <button id="refresh" title="Refresh history">↻</button><button id="older">Load older</button>
+      <button id="back" title="Previous selection" disabled>←</button>
+      <input id="search" type="search" placeholder="Search history…" aria-label="Search history">
+      <button id="filters">Branches</button><button id="home">Workspace</button>
+      <button id="out" title="Zoom out">−</button><button id="fit">Fit</button><button id="in" title="Zoom in">+</button>
+      <button id="details">Details</button>
+    </header>
+    <div id="scope" hidden></div><div id="results" hidden></div><div id="filtersMenu" hidden></div>
+    <main><div id="chart"><section tabindex="0"><div id="canvas"></div></section><canvas id="map"></canvas></div>
+    <div id="resize"></div><aside><div id="summary"></div><div id="review"></div></aside></main>
     <footer role="status">Loading history…</footer><script type="module" src="${asset('graph.js')}"></script></body></html>`;
-  return panel;
+  return { panel, load };
 }
 
 export function activate(context: vscode.ExtensionContext) {
-  const panels = new Map<string, vscode.WebviewPanel>();
-  context.subscriptions.push(vscode.commands.registerCommand('branchExplorer.open', async (source?: vscode.SourceControl) => {
-    const sources = await repositories();
+  const panels = new Map<string, ReturnType<typeof showGraph>>();
+  async function open(source?: vscode.SourceControl, file?: string) {
+    const sources = (await repositories()).filter(s => !file || inside(s.root, file));
     const match = sources.find(s => s.id === source?.id && s.root === source.rootUri?.fsPath);
     if (!sources.length) {
       vscode.window.showInformationMessage('Open a Git repository or a Plastic SCM workspace with Plastic SCM 0.2.1 or later.');
@@ -109,10 +204,16 @@ export function activate(context: vscode.ExtensionContext) {
       sources.map(history => ({ label: history.root, description: history.id, history })), { title: 'Horizontal Branch Graph' }))?.history);
     if (!selected) return;
     const key = selected.id + ':' + selected.root;
-    const open = panels.get(key);
-    if (open) return open.reveal();
-    const panel = showGraph(context, selected);
-    panels.set(key, panel);
-    panel.onDidDispose(() => panels.delete(key));
-  }), { dispose: () => panels.forEach(panel => panel.dispose()) });
+    const existing = panels.get(key);
+    if (existing) {
+      existing.panel.reveal();
+      return existing.load(file);
+    }
+    const graph = showGraph(context, selected, file);
+    panels.set(key, graph);
+    graph.panel.onDidDispose(() => panels.delete(key));
+  }
+  context.subscriptions.push(vscode.commands.registerCommand('branchExplorer.open', open),
+    vscode.commands.registerCommand('branchExplorer.file', (uri?: vscode.Uri) => open(undefined, (uri ?? vscode.window.activeTextEditor?.document.uri)?.fsPath)),
+    { dispose: () => panels.forEach(graph => graph.panel.dispose()) });
 }
