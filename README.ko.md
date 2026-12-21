@@ -8,6 +8,12 @@ VS Code에서 브랜치가 갈라진 지점부터 다시 병합된 지점까지 
 
 *[Plastic SCM 확장 소스](https://github.com/youngwoocho02/vscode-plastic-scm/blob/master/README.ko.md)를 사용한 예시 작업 공간입니다. 파란 선은 분기, 초록 선은 병합을 나타냅니다.*
 
+## 설치
+
+1. [최신 VSIX 파일 다운로드](https://github.com/youngwoocho02/vscode-horizontal-branch-graph/releases/latest/download/horizontal-branch-graph.vsix)를 선택합니다.
+2. VS Code 1.86 이상에서 명령 팔레트를 엽니다. Windows와 Linux에서는 `Ctrl+Shift+P`, macOS에서는 `Cmd+Shift+P`를 누릅니다.
+3. **Extensions: Install from VSIX…**를 실행하고 내려받은 `horizontal-branch-graph.vsix`를 선택합니다.
+
 ## 그래프 열기
 
 **소스 제어**에서 브랜치 아이콘을 선택하거나 명령 팔레트에서 **Open Horizontal Branch Graph**를 실행합니다.

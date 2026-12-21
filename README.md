@@ -8,6 +8,12 @@ Follow a branch from its first commit to its merge without leaving VS Code. Time
 
 *An example Plastic workspace using the [Plastic SCM extension’s source](https://github.com/youngwoocho02/vscode-plastic-scm). Blue lines show where work branched off. Green lines show where it merged back.*
 
+## Install
+
+1. [Download the latest VSIX](https://github.com/youngwoocho02/vscode-horizontal-branch-graph/releases/latest/download/horizontal-branch-graph.vsix).
+2. In VS Code 1.86 or later, open the Command Palette (`Ctrl+Shift+P` on Windows and Linux, `Cmd+Shift+P` on macOS).
+3. Run **Extensions: Install from VSIX…** and select `horizontal-branch-graph.vsix`.
+
 ## Open the graph
 
 Select the branch icon in **Source Control** or run **Open Horizontal Branch Graph** from the Command Palette.
