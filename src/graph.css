@@ -1,0 +1,46 @@
+* { box-sizing: border-box }
+body { margin: 0; padding: 0; height: 100vh; display: flex; flex-direction: column; background: var(--vscode-editor-background); color: var(--vscode-foreground) }
+header, footer { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding: 8px 12px; background: var(--vscode-sideBar-background) }
+header { border-bottom: 1px solid var(--vscode-panel-border) }
+footer { font-size: 12px; border-top: 1px solid var(--vscode-panel-border); overflow-wrap: anywhere }
+button, input { font: inherit; border-radius: 4px; padding: 5px 9px; border: 1px solid transparent }
+button { color: var(--vscode-button-secondaryForeground); background: var(--vscode-button-secondaryBackground); cursor: pointer }
+button:hover { background: var(--vscode-button-secondaryHoverBackground) }
+button:disabled { opacity: .55 }
+input { color: var(--vscode-input-foreground); background: var(--vscode-input-background); flex: 1; min-width: 120px }
+main { flex: 1; min-height: 0; display: flex }
+section { overflow: auto; flex: 1; cursor: grab; touch-action: none; user-select: none }
+section:active { cursor: grabbing }
+#canvas { display: flex; width: max-content; min-height: 100%; align-items: center }
+.lanes { position: sticky; left: 0; width: 138px; flex-shrink: 0; padding: 30px 8px 10px; background: var(--vscode-editor-background); border-right: 1px solid var(--vscode-panel-border); z-index: 1 }
+.lanes div { line-height: 88px; color: var(--vscode-textLink-foreground); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap }
+svg { overflow: visible }
+svg text { fill: currentColor; font-size: 11px }
+.day { stroke: var(--vscode-panel-border); stroke-dasharray: 3 4 }
+.rail { stroke: #4f9dcc; fill: #4f9dcc28 }
+.fork, .merge { fill: none; stroke: #4f9dcc; stroke-width: 1.6 }
+.merge { stroke: #35be83 }
+.dot { text-anchor: middle; cursor: pointer }
+.avatar { stroke: #9fd6fa; stroke-width: 1.5; fill: #275682 }
+.author1 { fill: #7749a8 }
+.author2 { fill: #116a62 }
+.author3 { fill: #794067 }
+.dot .initials { fill: white; font-weight: 600 }
+.dot .id { font: 10px var(--vscode-editor-font-family) }
+.workspace { stroke: #36c98e; stroke-width: 2; fill: none }
+.dot:hover .avatar, .selected .avatar { stroke: #ffc466; stroke-width: 3 }
+.selected .id { font-weight: bold }
+.dim { opacity: .22 }
+aside { width: clamp(230px, 26%, 400px); border-left: 1px solid var(--vscode-panel-border); padding: 16px; overflow: auto; background: var(--vscode-sideBar-background); overflow-wrap: anywhere }
+h2 { font-size: 16px; margin: 0 0 9px; color: var(--vscode-textLink-foreground) }
+h3 { font-size: 12px; font-weight: 600 }
+p { color: var(--vscode-descriptionForeground); font-size: 12px }
+article { line-height: 1.55; white-space: pre-wrap; max-height: 38vh; overflow: auto }
+#open { background: var(--vscode-button-background); color: var(--vscode-button-foreground); margin: 14px 0; width: 100% }
+#files button { display: block; width: 100%; text-align: left; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; background: transparent; color: inherit }
+#files button:hover { background: var(--vscode-list-hoverBackground) }
+@media (max-width: 680px) {
+  main { flex-direction: column }
+  aside { width: 100%; max-height: 40vh; border-top: 1px solid var(--vscode-panel-border) }
+  .lanes { width: 100px }
+}
