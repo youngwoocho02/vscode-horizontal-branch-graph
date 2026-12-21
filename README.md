@@ -1,5 +1,7 @@
 # Horizontal Branch Graph for Git & Plastic SCM
 
+[한국어](README.ko.md)
+
 Follow a branch from its first commit to its merge without leaving VS Code. Time runs left to right, with a separate row for each branch.
 
 ![Four branches split from main and merge back into it in a Plastic SCM example workspace](docs/images/branch-graph.png)
