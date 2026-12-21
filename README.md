@@ -4,9 +4,9 @@
 
 Follow a branch from its first commit to its merge without leaving VS Code. Time runs left to right, with a separate row for each branch.
 
-![Four branches split from main and merge back into it in a Plastic SCM example workspace](docs/images/branch-graph.png)
+![Two Git revisions selected with 12 changed files in the comparison panel](docs/images/branch-graph.png)
 
-*An example Plastic workspace using the [Plastic SCM extension’s source](https://github.com/youngwoocho02/vscode-plastic-scm). Blue lines show where work branched off. Green lines show where it merged back.*
+*Example repository using the [Plastic SCM extension’s source](https://github.com/youngwoocho02/vscode-plastic-scm). Blue lines show branches and green lines show merges.*
 
 ## Install
 
@@ -21,21 +21,36 @@ Select the branch icon in **Source Control** or run **Open Horizontal Branch Gra
 - **Git** uses VS Code’s built-in Git extension. It works independently of Plastic SCM.
 - **Plastic SCM** uses [Plastic SCM for VS Code](https://github.com/youngwoocho02/vscode-plastic-scm) 0.2.1 or later.
 
-## Inspect a change
+## Compare two revisions
 
-Select a commit or changeset to see its message and changed files. The amber ring marks your selection. The green ring stays on the workspace revision.
+1. Click a starting point, then **Shift-click** another revision. Purple marks the base, amber marks the selection and green stays on the workspace revision.
+2. **Swap** reverses the comparison. **From fork** starts at the common ancestor. **Working files** compares a single revision with the workspace, including staged and tracked Git changes.
+3. Click a file to inspect its diff or choose **Open Changes** for the entire comparison. **Clear** or `Esc` returns to a single revision.
 
-![Git commit e8e85762 selected on master with its message, Open Changes button and list of 11 changed files](docs/images/git-commit.png)
+Select one revision to compare it with its first parent. At a merge, use the parent menu to change the baseline. Double-click a revision to open all its changes.
 
-Click a file to compare it with its previous version. Double-click a revision or choose **Open Changes** to review all changes against its first parent. Toggle **Details** to give the graph the full editor width.
+![Commit e8e85762 with 11 changed files in the review panel](docs/images/git-commit.png)
 
-## Navigate history
+In **Changed Files**, filter by path or change status. Toggle **Tree** and **List** to group files by folder or show a flat list. Git text files include added and deleted line counts. Hover over a file to copy its relative path or open its history.
+
+## Find changes
+
+- Right-click a file in Explorer and choose **Show File History in Horizontal Branch Graph**, or enter `file:src/graph.ts` and press `Enter`. Choose **All history** to return.
+- Search loaded, visible revisions with terms such as `author:alex branch:main`, `merge:true`, `after:2026-01-01`, `before:2026-03-01` and `cs:120`. **Load older** adds 50 revisions at a time. Press `Enter` to cycle through matches.
+- Click a branch name to highlight its connections. In **Branches**, star rows to pin them or choose which ones to show. **Current** isolates the workspace branch. **Related** includes branches connected directly to the selected branch.
+
+## Navigate the graph
 
 | Goal | Control |
 | --- | --- |
-| Follow a branch | Drag to pan and use **+** or **−** to zoom. |
-| Return to the current revision | Select **Workspace**. |
-| Find a change | Search by branch, author, message or revision ID. Press **Enter** to cycle through matches. |
-| Search further back | **Load older** adds 50 revisions at a time, up to 1,000. Search covers loaded revisions only. |
+| Move around | Drag the graph or click the minimap. |
+| Zoom | Use **+**, **−** or `Ctrl` with the mouse wheel. **Fit** scales the loaded history. Double-click it to reset the zoom. |
+| Move between revisions | Left and right follow a row. Up and down change rows. **←** returns to the previous selection. |
+| Return to the workspace | Choose **Workspace** or press `Home`. |
+| Resize the panel | Drag its edge or toggle **Details**. |
 
-Git rows follow first parents from existing branch tips. When no branch name survives, the graph labels the row with a short commit ID.
+## Work with branches
+
+Open **Branch actions** to create a branch at the selection. Select another local branch tip to switch to it or merge it into the current branch. Check the repository and target in the confirmation dialog. Plastic branch names use full paths such as `/main/task`. Plastic merges leave changes in the workspace for a separate check-in.
+
+Git rows follow first parents from existing branch tips. A short commit ID can identify a row without a surviving branch name.
