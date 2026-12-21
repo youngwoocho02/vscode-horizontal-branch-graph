@@ -48,10 +48,12 @@ function fileRow(root: string, change: Change): FileRow {
 
 async function changeBranch(history: History, item: Revision, action: string) {
   if (action !== 'create' && action !== 'switch' && action !== 'merge') return false;
-  if (action !== 'create' && !item.localBranch) return false;
+  const targets = item.targets ?? [];
+  if (action !== 'create' && !targets.length) return false;
   const creating = action === 'create';
   const name = creating ? (await vscode.window.showInputBox({ prompt: 'New branch at ' + item.displayId,
-    value: item.branch.startsWith('/') ? item.branch + '/' : '' }))?.trim() : item.branch;
+    value: item.branch.startsWith('/') ? item.branch + '/' : '' }))?.trim()
+    : targets.length === 1 ? targets[0] : await vscode.window.showQuickPick(targets, { title: 'Select a branch to ' + action });
   if (!name) return false;
   const prompt = creating ? 'Create ' + name + ' at ' + item.displayId
     : action === 'switch' ? 'Switch the workspace to ' + name : 'Merge ' + name + ' into the current branch';
@@ -82,9 +84,16 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
   let busy = false;
   let selection: { key: number; comparison: Promise<{ title: string; changes: Change[]; from?: string }> } | undefined;
 
-  async function read(append: boolean, target?: string) {
+  async function read(append: boolean, target: string | undefined, count: number) {
     const size = 50;
-    const page = await history.readPage(append ? items.size : 0, size, file);
+    const page: Revision[] = [];
+    const start = append ? items.size : 0;
+    let full = false;
+    do {
+      const batch = await history.readPage(start + page.length, size, file);
+      page.push(...batch);
+      full = batch.length === size;
+    } while (full && page.length < count);
     if (!append) {
       items.clear();
       selection = undefined;
@@ -92,7 +101,7 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
     const prior = items.size;
     for (const item of page) items.set(item.id, item);
     await send({ type: 'graph', items: page, current: history.currentHistoryItemRef?.revision,
-      append, target, file: file && relative(history.root, file), more: page.length === size && items.size > prior });
+      branch: history.currentHistoryItemRef?.name, append, target, file: file && relative(history.root, file), more: full && items.size > prior });
   }
 
   async function load(name?: string, append = false, target?: string) {
@@ -102,7 +111,7 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
     const before = file;
     file = name;
     try {
-      await read(append, target);
+      await read(append, target, !append && name === before ? items.size : 0);
     } catch (error) {
       file = before;
       throw error;
@@ -188,7 +197,10 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
     <main><div id="chart"><section tabindex="0"><div id="canvas"></div></section><canvas id="map"></canvas></div>
     <div id="resize"></div><aside><div id="summary"></div><div id="review"></div></aside></main>
     <footer role="status">Loading history…</footer><script type="module" src="${asset('graph.js')}"></script></body></html>`;
-  return { panel, load };
+  return { panel, reveal(name?: string) {
+    panel.reveal();
+    if (name !== file) return load(name);
+  } };
 }
 
 export function activate(context: vscode.ExtensionContext) {
@@ -205,10 +217,7 @@ export function activate(context: vscode.ExtensionContext) {
     if (!selected) return;
     const key = selected.id + ':' + selected.root;
     const existing = panels.get(key);
-    if (existing) {
-      existing.panel.reveal();
-      return existing.load(file);
-    }
+    if (existing) return existing.reveal(file);
     const graph = showGraph(context, selected, file);
     panels.set(key, graph);
     graph.panel.onDidDispose(() => panels.delete(key));

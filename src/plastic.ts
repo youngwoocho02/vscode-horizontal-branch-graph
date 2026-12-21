@@ -32,7 +32,7 @@ export class PlasticHistory implements History {
 
   get id() { return this.source.id; }
   get root() { return this.source.root; }
-  currentHistoryItemRef?: { revision: string };
+  currentHistoryItemRef?: { revision: string; name?: string };
 
   private cm(args: string[]): Promise<string> {
     const executable = vscode.workspace.getConfiguration('plasticDiff', vscode.Uri.file(this.root)).get<string>('cmPath', 'cm');
@@ -76,8 +76,10 @@ export class PlasticHistory implements History {
 
   async readPage(offset: number, limit: number, file?: string): Promise<Revision[]> {
     if (!offset) {
-      const header = await this.cm(['status', '--header', '--machinereadable', '--fieldseparator=\t']);
-      this.currentHistoryItemRef = { revision: changeset(header.trim().split('\t')[1]) };
+      const [header, workspace] = await Promise.all([
+        this.cm(['status', '--header', '--machinereadable', '--fieldseparator=\t']), this.cm(['wi']),
+      ]);
+      this.currentHistoryItemRef = { revision: changeset(header.trim().split('\t')[1]), name: workspace.match(/(\/[^@\r\n]*)@/)?.[1] };
     }
     let items: Revision[];
     if (file) {
@@ -89,11 +91,19 @@ export class PlasticHistory implements History {
       this.before = items.at(-1)?.id;
     }
     const raw = await this.cm(['find', 'branch', '--format={changeset}:{name}', '--nototal']);
-    const tips = raw.split(/\r?\n/).map(line => /^(\d+):(.+)$/.exec(line)).filter((match): match is RegExpExecArray => !!match);
+    const tips = new Map<string, string[]>();
+    for (const line of raw.split(/\r?\n/)) {
+      const match = /^(\d+):(.+)$/.exec(line);
+      if (!match) continue;
+      const [, id, branch] = match;
+      const names = tips.get(id) ?? [];
+      names.push(branch);
+      tips.set(id, names);
+    }
     return items.map(item => {
       this.known.set(item.id, item);
-      const badges = tips.filter(tip => tip[1] === item.id).map(tip => tip[2]);
-      return { ...item, badges, localBranch: badges.includes(item.branch) };
+      const badges = tips.get(item.id) ?? [];
+      return { ...item, badges, targets: badges.filter(name => name !== this.currentHistoryItemRef?.name) };
     });
   }
 

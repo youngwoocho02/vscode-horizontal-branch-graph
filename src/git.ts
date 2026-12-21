@@ -32,6 +32,7 @@ interface Lane {
 }
 
 interface Snapshot {
+  head?: { name?: string; commit?: string };
   tips: string[];
   lanes: Map<string, Lane>;
   badges: Map<string, string[]>;
@@ -48,7 +49,7 @@ export class GitHistory implements History {
   constructor(private readonly git: Git, private readonly repo: Repository) {}
 
   get root() { return this.repo.rootUri.fsPath; }
-  get currentHistoryItemRef() { return { revision: this.repo.state.HEAD?.commit }; }
+  get currentHistoryItemRef() { return { revision: this.snapshot?.head?.commit, name: this.snapshot?.head?.name }; }
 
   private async command(args: string[]): Promise<string> {
     const { stdout } = await run(this.git.git.path, ['--literal-pathspecs', ...args], {
@@ -92,7 +93,7 @@ export class GitHistory implements History {
       badges.set(head.commit, ['HEAD', ...labels]);
       lanes.set(head.commit, { branch: head.name ?? 'HEAD', localBranch: !!head.name, merged: false });
     }
-    return { tips: [...tips], lanes, badges, file };
+    return { tips: [...tips], lanes, badges, file, head };
   }
 
   async readPage(offset: number, limit: number, file?: string): Promise<Revision[]> {
@@ -106,7 +107,13 @@ export class GitHistory implements History {
     const args = ['log', '--topo-order', `--max-count=${relative ? offset + limit : limit}`, '--format=%H%x00%P%x00%an%x00%ct%x00%B', '-z'];
     if (relative) args.push('--follow', '--full-history');
     else args.push(`--skip=${offset}`);
-    const output = await this.command([...args, ...snapshot.tips, '--', ...(relative ? [relative.split(path.sep).join('/')] : [])]);
+    const paths = relative ? [relative.split(path.sep).join('/')] : [];
+    const head = snapshot.head;
+    const [output, currentHistory] = await Promise.all([
+      this.command([...args, ...snapshot.tips, '--', ...paths]),
+      relative && head?.commit ? this.command(['log', '--follow', '--format=%H', '--max-count=' + (offset + limit), head.commit, '--', ...paths]) : '',
+    ]);
+    const currentFile = new Set(currentHistory.trim().split('\n'));
     const fields = output.split('\0');
     const revisions: Revision[] = [];
     for (let i = relative ? offset * 5 : 0; i + 4 < fields.length; i += 5) {
@@ -114,13 +121,15 @@ export class GitHistory implements History {
       const parentIds = parentList ? parentList.split(' ') : [];
       const message = body.trimEnd();
       const badges = snapshot.badges.get(id);
-      const lane = snapshot.lanes.get(id) ?? { branch: badges?.find(label => label.startsWith('tag: ')) ?? `commit: ${id.slice(0, 8)}`, merged: false, localBranch: false };
+      const lane = currentFile.has(id) ? snapshot.lanes.get(head!.commit!)! : snapshot.lanes.get(id) ??
+        { branch: badges?.find(label => label.startsWith('tag: ')) ?? `commit: ${id.slice(0, 8)}`, merged: false, localBranch: false };
       const parent = parentIds[0];
       const inherited = snapshot.lanes.get(parent);
-      if (parent && (!inherited || (!snapshot.badges.has(parent) && lane.branch === this.repo.state.HEAD?.name))) {
+      if (parent && (!inherited || (!snapshot.badges.has(parent) && lane.branch === head?.name))) {
         snapshot.lanes.set(parent, lane);
       }
-      revisions.push({ id, displayId: id.slice(0, 8), parentIds, ...lane, localBranch: badges?.includes(`local: ${lane.branch}`) ?? false, badges, message,
+      const targets = badges?.filter(label => label.startsWith('local: ')).map(label => label.slice(7)).filter(name => name !== head?.name);
+      revisions.push({ id, displayId: id.slice(0, 8), parentIds, branch: lane.branch, merged: lane.merged, targets, badges, message,
         subject: message.split('\n', 1)[0], author, timestamp: Number(timestamp) * 1000 });
     }
     return revisions;

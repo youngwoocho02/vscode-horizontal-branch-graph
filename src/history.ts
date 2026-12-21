@@ -11,7 +11,7 @@ export interface Revision {
   timestamp: number;
   badges?: string[];
   merged?: boolean;
-  localBranch?: boolean;
+  targets?: string[];
 }
 
 interface Stats {
@@ -37,7 +37,7 @@ export type BranchAction = 'create' | 'switch' | 'merge';
 export interface History {
   id: string;
   root: string;
-  currentHistoryItemRef?: { revision?: string };
+  currentHistoryItemRef?: { revision?: string; name?: string };
   readPage(offset: number, limit: number, file?: string): Promise<Revision[]>;
   provideHistoryItemChanges(id: string, parent?: string): Promise<Change[]>;
   commonAncestor(a: string, b: string): Promise<string | undefined>;
@@ -45,7 +45,7 @@ export interface History {
 }
 
 export type Update =
-  | { type: 'graph'; items: Revision[]; current?: string; more: boolean; append: boolean; file?: string; target?: string }
+  | { type: 'graph'; items: Revision[]; current?: string; branch?: string; more: boolean; append: boolean; file?: string; target?: string }
   | { type: 'files'; key: number; files: FileRow[]; base?: string }
   | { type: 'error'; message: string; key?: number };
 

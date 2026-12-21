@@ -28,6 +28,8 @@ const menu = el('filtersMenu');
 const status = document.querySelector('footer')!;
 const rows = new Map<string, Revision>();
 let current: string | undefined;
+let currentBranch: string | undefined;
+let comparisonBase: string | undefined;
 let selected: Revision | undefined;
 let from: string | undefined;
 let anchor: string | undefined;
@@ -88,8 +90,10 @@ function describe(item: Revision) {
       status.textContent = String(error);
     }
   });
-  text(summary, 'b', item.branch);
-  const badges = item.badges?.filter(b => b !== item.branch);
+  const branch = item.id === current && currentBranch ? currentBranch : item.branch;
+  text(summary, 'b', branch);
+  const badges = item.badges?.filter(b => b !== branch && b !== item.branch);
+  if (branch !== item.branch) text(summary, 'small', 'Based on ' + item.branch);
   if (badges?.length) text(summary, 'small', badges.join(' · '));
   text(summary, 'p', item.author + ' · ' + new Date(item.timestamp).toLocaleString());
   text(summary, 'article', item.message);
@@ -97,7 +101,7 @@ function describe(item: Revision) {
   summary.append(actions);
   text(actions, 'summary', 'Branch actions');
   button(actions, 'Create branch', () => send({ type: 'branch', action: 'create', id: item.id }));
-  if (item.localBranch && item.id !== current) {
+  if (item.targets?.length) {
     button(actions, 'Switch', () => send({ type: 'branch', action: 'switch', id: item.id }));
     button(actions, 'Merge into current', () => send({ type: 'branch', action: 'merge', id: item.id }));
   }
@@ -112,7 +116,8 @@ function inspect(item: Revision, base?: string, mode: 'parent' | 'compare' | 'fo
   selected = item;
   const work = mode === 'working';
   from = mode === 'compare' || mode === 'fork' ? base : undefined;
-  graph.update({ selected: item.id, base: from ?? anchor });
+  comparisonBase = from ?? anchor;
+  graph.update({ selected: item.id, base: comparisonBase });
   el('back').toggleAttribute('disabled', !back.length);
   describe(item);
   const bar = text(summary, 'div', '');
@@ -204,7 +209,8 @@ function draw() {
   const tips = new Map<string, Revision>();
   for (const row of all) if (!tips.has(row.branch)) tips.set(row.branch, row);
   const merged = new Set(all.filter(row => row.merged).map(row => row.branch));
-  const main = rows.get(current ?? '')?.branch;
+  const main = currentBranch && tips.has(currentBranch) ? currentBranch :
+    rows.get(current ?? '')?.branch ?? all.find(item => currentBranch && item.badges?.includes(currentBranch))?.branch;
   const active = highlight ?? selected?.branch ?? main;
   const related = new Set([active]);
   for (const row of all) for (const [index, parent] of row.parentIds.entries()) {
@@ -223,7 +229,7 @@ function draw() {
   visible = all.filter(row => shown.has(row.branch));
   if (highlight && !shown.has(highlight)) highlight = undefined;
   graph.draw({ rows: visible.slice().reverse(), branches, pins: prefs.pins, current, selected: selected?.id,
-    base: from ?? anchor, matches: query(), highlight });
+    base: comparisonBase, matches: query(), highlight });
   el('filters').textContent = 'Branches · ' + branches.length + (branches.length < tips.size ? '/' + tips.size : '');
 }
 
@@ -298,7 +304,8 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
     if (data.key !== key) return;
     if (from && data.base && data.base !== from) {
       el('range').textContent = 'Fork ' + short(data.base) + ' → ' + selected!.displayId;
-      graph.update({ base: data.base });
+      comparisonBase = data.base;
+      graph.update({ base: comparisonBase });
     }
     review(data.files, index => send({ type: 'open', key, index }), index => send({ type: 'history', key, index }));
     return;
@@ -307,10 +314,11 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
   if (!data.append) {
     rows.clear();
     back.length = 0;
-    anchor = from = undefined;
+    anchor = from = comparisonBase = undefined;
   }
   for (const row of data.items) rows.set(row.id, row);
   current = data.current;
+  currentBranch = data.branch;
   more = data.more;
   file = data.file;
   if (changedFile) {
