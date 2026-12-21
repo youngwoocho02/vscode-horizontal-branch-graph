@@ -1,9 +1,33 @@
 # Horizontal Branch Graph for Git & Plastic SCM
 
-Run **Open Horizontal Branch Graph** from the Command Palette or select the branch button in Source Control. The viewer works with VS Code's built-in Git extension or [Plastic SCM](https://github.com/youngwoocho02/vscode-plastic-scm) 0.2.1 and later.
+Follow a branch from its first commit to its merge without leaving VS Code. Time runs left to right, with a separate row for each branch.
 
-Run `npm ci` and `npm run package` to build `dist/horizontal-branch-graph.vsix`. Install it using **Extensions: Install from VSIX**.
+![Four branches split from main and merge back into it in a Plastic SCM example workspace](docs/images/branch-graph.png)
 
-Drag to pan and use + and − to zoom. Blue lines show branches and green lines show merges. The green ring marks the workspace. Select a revision for details, click a file to compare it, or double-click a revision for all changes against its first parent.
+*An example Plastic workspace using the [Plastic SCM extension’s source](https://github.com/youngwoocho02/vscode-plastic-scm). Blue lines show where work branched off. Green lines show where it merged back.*
 
-Search covers loaded revisions. Press Enter to move between matches. Load older adds 50 revisions at a time up to 1,000. Git lanes follow first parents from current branch tips. A short commit ID identifies a lane without a surviving branch name.
+## Open the graph
+
+Select the branch icon in **Source Control** or run **Open Horizontal Branch Graph** from the Command Palette.
+
+- **Git** uses VS Code’s built-in Git extension. It works independently of Plastic SCM.
+- **Plastic SCM** uses [Plastic SCM for VS Code](https://github.com/youngwoocho02/vscode-plastic-scm) 0.2.1 or later.
+
+## Inspect a change
+
+Select a commit or changeset to see its message and changed files. The amber ring marks your selection. The green ring stays on the workspace revision.
+
+![Git commit e8e85762 selected on master with its message, Open Changes button and list of 11 changed files](docs/images/git-commit.png)
+
+Click a file to compare it with its previous version. Double-click a revision or choose **Open Changes** to review all changes against its first parent. Toggle **Details** to give the graph the full editor width.
+
+## Navigate history
+
+| Goal | Control |
+| --- | --- |
+| Follow a branch | Drag to pan and use **+** or **−** to zoom. |
+| Return to the current revision | Select **Workspace**. |
+| Find a change | Search by branch, author, message or revision ID. Press **Enter** to cycle through matches. |
+| Search further back | **Load older** adds 50 revisions at a time, up to 1,000. Search covers loaded revisions only. |
+
+Git rows follow first parents from existing branch tips. When no branch name survives, the graph labels the row with a short commit ID.
