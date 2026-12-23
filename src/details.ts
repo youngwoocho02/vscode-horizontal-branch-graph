@@ -7,7 +7,7 @@ const statusNames: Record<string, string> = {
 
 let treeView = true;
 
-export function review(files: FileRow[], open: (index?: number) => void, history: (index: number) => void): void {
+export function review(files: FileRow[], open: (index: number) => void, history: (index: number) => void): void {
   const panel = document.getElementById('review')!;
   panel.replaceChildren();
 
@@ -29,10 +29,6 @@ export function review(files: FileRow[], open: (index?: number) => void, history
     element.onclick = action;
     return element;
   }
-
-  const compare = button('Open Changes', () => open());
-  compare.className = 'review-open';
-  compare.disabled = files.length === 0;
 
   const search = document.createElement('input');
   search.type = 'search';
@@ -67,7 +63,7 @@ export function review(files: FileRow[], open: (index?: number) => void, history
 
   const list = document.createElement('div');
   list.className = 'review-list';
-  panel.append(heading, compare, toolbar, statuses, list);
+  panel.append(heading, toolbar, statuses, list);
 
   function fileRow(file: FileRow, index: number, name: string, parentPath: string): HTMLElement {
     const row = document.createElement('div');

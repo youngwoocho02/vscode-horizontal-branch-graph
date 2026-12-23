@@ -10,6 +10,8 @@ input { cursor:text }
 input::placeholder { color:var(--vscode-input-placeholderForeground) }
 button:hover,button[aria-pressed=true],.highlight { background:var(--vscode-list-hoverBackground); color:var(--vscode-textLink-foreground) }
 button:disabled { opacity:.45 }
+header .all-changes { background:var(--vscode-button-background); color:var(--vscode-button-foreground); white-space:nowrap }
+.all-changes:enabled:hover { background:var(--vscode-button-hoverBackground) }
 #search { flex:1; min-width:130px }
 #results,#filtersMenu { position:absolute; top:46px; z-index:9; max-height:56vh; overflow:auto; padding:8px; border:1px solid var(--line); border-radius:5px; background:var(--vscode-editorWidget-background); box-shadow:0 6px 18px var(--vscode-widget-shadow) }
 #results { left:8%; width:64% }

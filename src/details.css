@@ -2,8 +2,6 @@
 #review .review-heading { display: flex; align-items: center; gap: 6px; margin-bottom: 10px }
 #review .review-heading strong { font-size: 13px; font-weight: 600 }
 #review .review-count { font-size: 11px; background: var(--vscode-badge-background); color: var(--vscode-badge-foreground); border-radius: 10px; padding: 1px 7px }
-#review .review-open { width: 100%; background: var(--vscode-button-background); color: var(--vscode-button-foreground); margin-bottom: 8px }
-#review .review-open:hover { background: var(--vscode-button-hoverBackground) }
 #review .review-toolbar { display: flex; gap: 4px; align-items: center }
 #review .review-toolbar input { width: 100%; min-width: 0; border: 1px solid var(--vscode-input-border, transparent) }
 #review .review-toolbar button { flex-shrink: 0 }

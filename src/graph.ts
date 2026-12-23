@@ -43,13 +43,24 @@ let visible: Revision[] = [];
 let branches: string[] = [];
 let matches: Revision[] = [];
 const back: string[] = [];
-const graph = chart(choose, () => send({ type: 'open', key }), name => {
+const allChanges = button(document.querySelector('header')!, 'View All Changes', openAll, 'Open all changed files in one diff editor (Enter)');
+allChanges.className = 'all-changes';
+const fileCount = text(allChanges, 'span', '');
+setFileCount(0);
+const graph = chart(choose, openAll, name => {
   highlight = highlight === name ? undefined : name;
   draw();
 }, zoom => { prefs.zoom = zoom; save(); }, prefs.zoom);
 
 function save() { api.setState(prefs); }
 function send(message: Request) { api.postMessage(message); }
+function openAll() {
+  send({ type: 'open', key });
+}
+function setFileCount(count: number) {
+  allChanges.toggleAttribute('disabled', !count);
+  fileCount.textContent = count ? ' (' + count + ')' : '';
+}
 function text(parent: HTMLElement, tag: string, content: string) {
   const node = document.createElement(tag);
   node.textContent = content;
@@ -150,6 +161,7 @@ function inspect(item: Revision, base?: string, mode: 'parent' | 'compare' | 'fo
   }
   if (from || work) button(bar, 'Clear', () => choose(item));
   el('review').textContent = 'Loading changes…';
+  setFileCount(0);
   send({ type: 'select', id: work ? 'WORKTREE' : item.id, base, key: ++key, fork: mode === 'fork' });
 }
 
@@ -214,6 +226,7 @@ function firstVisible() {
 
 function clearSelection() {
   ++key;
+  setFileCount(0);
   selected = undefined;
   anchor = from = comparisonBase = undefined;
   summary.textContent = rows.size ? 'No visible revisions. Check branch filters.' : 'No history';
@@ -337,6 +350,7 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
       comparisonBase = data.base;
       graph.update({ base: comparisonBase });
     }
+    setFileCount(data.files.length);
     review(data.files, index => send({ type: 'open', key, index }), index => send({ type: 'history', key, index }));
     return;
   }
@@ -452,7 +466,7 @@ document.addEventListener('keydown', e => {
   }
   if ((e.target as Element).closest('input,select,textarea,button:not(.dot),summary')) return;
   if (e.key === 'Home') el('home').click();
-  else if (e.key === 'Enter' && selected) send({ type: 'open', key });
+  else if (e.key === 'Enter' && selected) openAll();
   else if (e.key.startsWith('Arrow') && selected) {
     const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? 1 : -1;
     const row = selected;
