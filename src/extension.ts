@@ -28,6 +28,9 @@ async function repositories(): Promise<History[]> {
 }
 
 
+// VS Code opens these as pictures and cannot draw an empty side, so a picture that exists on one side opens alone.
+const IMAGE = /\.(?:jpe?g|jpe|png|bmp|gif|ico|webp|avif|svg)$/i;
+
 function relative(root: string, file: string) {
   return path.relative(root, file).split(path.sep).join('/');
 }
@@ -185,10 +188,13 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
           const index = request.index;
           if (index !== undefined && (!Number.isInteger(index) || !changes[index])) return;
           const single = index === undefined ? undefined : changes[index];
+          const beside = { preview: true, viewColumn: (panel.viewColumn ?? vscode.ViewColumn.One) + 1 };
           if (request.type === 'history') {
             if (single) await load(single.uri.fsPath);
           } else if (single?.originalUri && single.modifiedUri) {
-            await vscode.commands.executeCommand('vscode.diff', single.originalUri, single.modifiedUri, title, { preview: true, viewColumn: vscode.ViewColumn.Beside });
+            await vscode.commands.executeCommand('vscode.diff', single.originalUri, single.modifiedUri, title, beside);
+          } else if (single && IMAGE.test(single.uri.path)) {
+            await vscode.commands.executeCommand('vscode.open', single.modifiedUri ?? single.originalUri, beside);
           } else if (changes.length) {
             await vscode.commands.executeCommand('_workbench.openMultiDiffEditor', { title, resources: single ? [single] : changes });
           }

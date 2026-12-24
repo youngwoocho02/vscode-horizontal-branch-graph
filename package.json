@@ -13,6 +13,7 @@
   "scripts": {
     "check": "tsc --noEmit",
     "build": "esbuild src/extension.ts src/graph.ts --bundle --outdir=dist --external:vscode --platform=node",
+    "test:images": "npm run build && node scripts/test-images.mjs",
     "test:switch": "npm run build && node scripts/test-switch.mjs",
     "vscode:prepublish": "npm run check && npm run build",
     "package": "npx --yes @vscode/vsce@3.9.2 package --no-dependencies --out dist/horizontal-branch-graph.vsix"

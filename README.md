@@ -25,7 +25,7 @@ Select the branch icon in **Source Control** or run **Open Horizontal Branch Gra
 
 1. Click a starting point, then **Shift-click** another revision. Purple marks the base, amber marks the selection and green stays on the workspace revision.
 2. **Swap** reverses the comparison. **From fork** starts at the common ancestor. **Working files** compares a single revision with the workspace, including staged and tracked Git changes.
-3. Choose **View All Changes** in the top toolbar to scroll through every diff in one tab. The count includes all files in the selected commit or range, even when the file list is filtered. Click a file to inspect just that diff. **Clear** or `Esc` returns to a single revision.
+3. Choose **View All Changes** in the top toolbar to scroll through every diff in one tab. The count includes all files in the selected commit or range, even when the file list is filtered. Click a file to inspect just that diff. Images appear side by side, and an added or deleted image opens on its own. **Clear** or `Esc` returns to a single revision.
 
 Select one revision to compare it with its first parent. At a merge, use the parent menu to change the baseline. Double-click a revision to open all its changes.
 

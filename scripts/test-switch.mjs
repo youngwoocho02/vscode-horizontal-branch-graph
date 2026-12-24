@@ -2,10 +2,9 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { _electron } from 'playwright-core';
+import { join } from 'node:path';
+import { launch, openGraph, select, waitFor } from './vscode.mjs';
 
-const executablePath = process.env.VSCODE_PATH ?? join(process.env.LOCALAPPDATA ?? '', 'Programs/Microsoft VS Code/Code.exe');
 const temporary = mkdtempSync(join(tmpdir(), 'branch-graph-switch-'));
 const repo = join(temporary, 'repo');
 const git = (...args) => execFileSync('git', args, { cwd: repo, encoding: 'utf8' }).trim();
@@ -50,57 +49,20 @@ function createRepository() {
   git('switch', '-q', 'main');
 }
 
-async function launch() {
-  const profile = join(temporary, 'profile');
-  mkdirSync(join(profile, 'User'), { recursive: true });
-  writeFileSync(join(profile, 'User/settings.json'), JSON.stringify({
-    'window.dialogStyle': 'custom', 'workbench.startupEditor': 'none', 'telemetry.telemetryLevel': 'off', 'update.mode': 'none',
-  }));
-  return _electron.launch({ executablePath, args: ['--user-data-dir=' + profile, '--extensions-dir=' + join(temporary, 'extensions'),
-    '--extensionDevelopmentPath=' + resolve(import.meta.dirname, '..'), '--disable-workspace-trust', '--skip-welcome', '--skip-release-notes', repo] });
-}
-
-async function openGraph(window) {
-  await window.locator('.statusbar').getByText('main').first().waitFor();
-  await window.keyboard.press('Control+Shift+P');
-  await window.locator('.quick-input-widget input').first().fill('>Open Horizontal Branch Graph');
-  await window.locator('.quick-input-list .monaco-list-row').first().waitFor();
-  await window.keyboard.press('Enter');
-  return waitFor(async () => {
-    for (const candidate of window.frames()) if (await candidate.locator('.dot').count().catch(() => 0)) return candidate;
-  });
-}
-
-async function waitFor(test) {
-  const deadline = Date.now() + 30000;
-  for (;;) {
-    const result = await test();
-    if (result) return result;
-    if (Date.now() > deadline) throw new Error('Timed out waiting for ' + test);
-    await new Promise(done => setTimeout(done, 200));
-  }
-}
-
 const short = name => commits[name].slice(0, 8);
 let app, window, frame, choices, dialog;
-
-async function select(name) {
-  await frame.locator('#search').fill(short(name));
-  await frame.locator('#search').press('Enter');
-  await frame.locator('#switch', { hasText: short(name) }).waitFor();
-}
 
 async function rows() {
   const result = {};
   for (const name of ['A', 'X', 'Y', 'B', 'M', 'C', 'F']) {
-    await select(name);
+    await select(frame, short(name));
     result[name] = await frame.locator('#summary > b').innerText();
   }
   return result;
 }
 
 async function offer(name) {
-  await select(name);
+  await select(frame, short(name));
   await frame.locator('#switch').click();
   await choices.first().waitFor();
   return choices.evaluateAll(items => items.map(item => item.getAttribute('aria-label')));
@@ -117,7 +79,7 @@ async function at(name) {
 
 try {
   createRepository();
-  app = await launch();
+  app = await launch(temporary, repo);
   window = await app.firstWindow();
   choices = window.locator('.quick-input-list .monaco-list-row');
   dialog = window.locator('.monaco-dialog-box');
@@ -179,7 +141,7 @@ try {
   assert.equal(git('branch', '--show-current'), 'main');
   assert.equal(read('notes.txt'), 'local notes\n');
 
-  await select('F');
+  await select(frame, short('F'));
   await frame.locator('#summary details summary').click();
   await frame.getByText('Merge into current').click();
   await dialog.getByText('Merge', { exact: true }).click();
