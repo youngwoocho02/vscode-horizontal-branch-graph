@@ -32,7 +32,13 @@ export interface FileRow extends Stats {
   status: string;
 }
 
-export type BranchAction = 'create' | 'switch' | 'merge';
+export type BranchAction = 'create' | 'merge';
+
+export interface SwitchTarget {
+  label: string;
+  description: string;
+  run(): Promise<unknown>;
+}
 
 export interface History {
   id: string;
@@ -41,6 +47,7 @@ export interface History {
   readPage(offset: number, limit: number, file?: string, before?: string): Promise<Revision[]>;
   provideHistoryItemChanges(id: string, parent?: string): Promise<Change[]>;
   commonAncestor(a: string, b: string): Promise<string | undefined>;
+  switchTargets(item: Revision): Promise<SwitchTarget[]>;
   branchAction(action: BranchAction, branch: string, id: string): Promise<void>;
 }
 
@@ -53,4 +60,5 @@ export type Request =
   | { type: 'refresh' | 'older' | 'all'; target?: string; path?: string }
   | { type: 'select'; id: string; base?: string; key: number; fork: boolean }
   | { type: 'open' | 'history'; key: number; index?: number }
+  | { type: 'switch'; id: string }
   | { type: 'branch'; id: string; action: BranchAction };

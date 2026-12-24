@@ -2,13 +2,13 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { execFile } from 'child_process';
 import { promisify } from 'util';
-import { History, Revision, Change } from './history';
+import { History, Revision, Change, SwitchTarget } from './history';
 
 interface Repository {
   rootUri: vscode.Uri;
   state: { HEAD?: { name?: string; commit?: string } };
+  status(): Promise<void>;
   createBranch(name: string, checkout: boolean, ref?: string): Promise<void>;
-  checkout(ref: string): Promise<void>;
   merge(ref: string): Promise<void>;
 }
 
@@ -25,6 +25,12 @@ export interface GitExtension {
   getAPI(version: 1): Git;
 }
 
+interface Ref {
+  kind: 'local' | 'remote' | 'tag';
+  name: string;
+  commit: string;
+}
+
 interface Lane {
   branch: string;
   merged: boolean;
@@ -36,11 +42,14 @@ interface Snapshot {
   tips: string[];
   lanes: Map<string, Lane>;
   badges: Map<string, string[]>;
+  current: Lane;
   file?: string;
 }
 
 const run = promisify(execFile);
 const commitId = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
+const badgeOf = (ref: Ref) => `${ref.kind}: ${ref.name}`;
+const rowOf = (ref: Ref) => ref.kind === 'local' ? ref.name : badgeOf(ref);
 
 export class GitHistory implements History {
   readonly id = 'git';
@@ -58,42 +67,50 @@ export class GitHistory implements History {
     return stdout;
   }
 
+  private async refs(...filters: string[]): Promise<Ref[]> {
+    const output = await this.command(['for-each-ref', '--format=%(refname)%09%(objectname)%09%(objecttype)%09%(*objectname)%09%(*objecttype)%09%(symref)',
+      ...filters, 'refs/heads', 'refs/remotes', 'refs/tags']);
+    return output.split(/\r?\n/).flatMap(line => {
+      const [ref, object, type, target, targetType, symref] = line.split('\t');
+      const commit = type === 'commit' ? object : targetType === 'commit' ? target : undefined;
+      if (!commit || symref) return [];
+      const kind = ref.startsWith('refs/heads/') ? 'local' : ref.startsWith('refs/remotes/') ? 'remote' : 'tag';
+      return [{ kind, name: ref.split('/').slice(2).join('/'), commit }];
+    });
+  }
+
   private async capture(file?: string): Promise<Snapshot> {
     const head = this.repo.state.HEAD;
-    const namespaces = ['refs/heads', 'refs/remotes', 'refs/tags'];
     const [refs, mergedRefs] = await Promise.all([
-      this.command(['for-each-ref', '--format=%(refname)%09%(objectname)%09%(objecttype)%09%(*objectname)%09%(*objecttype)%09%(symref)', ...namespaces]),
+      this.refs(),
       head?.commit ? this.command(['for-each-ref', `--merged=${head.commit}`, '--format=%(objectname)', 'refs/heads', 'refs/remotes']) : '',
     ]);
     const merged = new Set(mergedRefs.trim().split(/\r?\n/));
     const lanes = new Map<string, Lane>();
     const badges = new Map<string, string[]>();
     const tips = new Set<string>();
-    for (const line of refs.split(/\r?\n/)) {
-      const [ref, object, type, target, targetType, symref] = line.split('\t');
-      if (!ref || symref) continue;
-      const commit = type === 'commit' ? object : targetType === 'commit' ? target : undefined;
-      if (!commit) continue;
-      const local = ref.startsWith('refs/heads/');
-      const remote = ref.startsWith('refs/remotes/');
-      const name = ref.split('/').slice(2).join('/');
-      const badge = `${local ? 'local' : remote ? 'remote' : 'tag'}: ${name}`;
+    for (const ref of refs) {
+      const { kind, commit } = ref;
+      const local = kind === 'local';
       const labels = badges.get(commit) ?? [];
-      labels.push(badge);
+      labels.push(badgeOf(ref));
       badges.set(commit, labels);
       tips.add(commit);
       const current = lanes.get(commit);
-      if ((local || remote) && (!current || (local && !current.localBranch))) {
-        lanes.set(commit, { branch: local ? name : badge, localBranch: local, merged: (local || remote) && merged.has(commit) && commit !== head?.commit });
+      if (kind !== 'tag' && (!current || (local && !current.localBranch))) {
+        lanes.set(commit, { branch: rowOf(ref), localBranch: local, merged: merged.has(commit) && commit !== head?.commit });
       }
     }
+    let current: Lane = { branch: head?.name ?? 'HEAD', localBranch: !!head?.name, merged: false };
     if (head?.commit) {
       tips.add(head.commit);
       const labels = badges.get(head.commit) ?? [];
       badges.set(head.commit, ['HEAD', ...labels]);
-      lanes.set(head.commit, { branch: head.name ?? 'HEAD', localBranch: !!head.name, merged: false });
+      const previous = this.snapshot?.lanes.get(head.commit)?.branch;
+      const row = head.name ? current : lanes.get(head.commit) ?? [...lanes.values()].find(lane => lane.branch === previous);
+      if (row) lanes.set(head.commit, current = row);
     }
-    return { tips: [...tips], lanes, badges, file, head };
+    return { tips: [...tips], lanes, badges, current, file, head };
   }
 
   async readPage(offset: number, limit: number, file?: string): Promise<Revision[]> {
@@ -121,11 +138,11 @@ export class GitHistory implements History {
       const parentIds = parentList ? parentList.split(' ') : [];
       const message = body.trimEnd();
       const badges = snapshot.badges.get(id);
-      const lane = currentFile.has(id) ? snapshot.lanes.get(head!.commit!)! : snapshot.lanes.get(id) ??
-        { branch: badges?.find(label => label.startsWith('tag: ')) ?? `commit: ${id.slice(0, 8)}`, merged: false, localBranch: false };
+      const lane = currentFile.has(id) ? snapshot.current : snapshot.lanes.get(id) ?? (id === head?.commit ? snapshot.current :
+        { branch: badges?.find(label => label.startsWith('tag: ')) ?? `commit: ${id.slice(0, 8)}`, merged: false, localBranch: false });
       const parent = parentIds[0];
       const inherited = snapshot.lanes.get(parent);
-      if (parent && (!inherited || (!snapshot.badges.has(parent) && lane.branch === head?.name))) {
+      if (parent && (!inherited || (!snapshot.badges.has(parent) && lane.branch === snapshot.current.branch))) {
         snapshot.lanes.set(parent, lane);
       }
       const targets = badges?.filter(label => label.startsWith('local: ')).map(label => label.slice(7)).filter(name => name !== head?.name);
@@ -182,7 +199,33 @@ export class GitHistory implements History {
     }
   }
 
-  async branchAction(action: 'create' | 'switch' | 'merge', branch: string, id: string): Promise<void> {
+  async switchTargets(item: Revision): Promise<SwitchTarget[]> {
+    if (!commitId.test(item.id)) throw new Error('Invalid commit ID');
+    const [refs, containing] = await Promise.all([this.refs(), this.refs('--contains=' + item.id)]);
+    const locals = new Map(refs.filter(ref => ref.kind === 'local').map(ref => [ref.name, ref]));
+    const branches = new Map<string, Ref>();
+    for (const ref of containing) {
+      if (ref.kind === 'tag') continue;
+      const name = ref.kind === 'remote' ? ref.name.slice(ref.name.indexOf('/') + 1) : ref.name;
+      if (!branches.has(name)) branches.set(name, locals.get(name) ?? ref);
+    }
+    const target = ([label, ref]: [string, Ref]): SwitchTarget => {
+      const remote = ref.kind === 'remote';
+      return { label, run: () => this.switchTo(remote ? ['--track', ref.name] : [ref.name]),
+        description: (remote ? 'New local branch from ' + ref.name : 'Branch') + (ref.commit === item.id ? '' : ' · latest commit ' + ref.commit.slice(0, 8)) };
+    };
+    const entries = [...branches].sort(([, a], [, b]) => Number(rowOf(b) === item.branch) - Number(rowOf(a) === item.branch));
+    return [...entries.filter(([, ref]) => ref.commit === item.id).map(target),
+      { label: item.displayId, description: 'This commit without a branch (detached HEAD)', run: () => this.switchTo(['--detach', item.id]) },
+      ...entries.filter(([, ref]) => ref.commit !== item.id).map(target)];
+  }
+
+  private async switchTo(args: string[]) {
+    await this.command(['switch', ...args]);
+    await this.repo.status();
+  }
+
+  async branchAction(action: 'create' | 'merge', branch: string, id: string): Promise<void> {
     if (!commitId.test(id) || branch.startsWith('-')) throw new Error('Invalid branch or commit');
     await this.command(['check-ref-format', `refs/heads/${branch}`]);
     if (action === 'create') {
@@ -191,7 +234,6 @@ export class GitHistory implements History {
     }
     const tip = (await this.command(['rev-parse', '--verify', `refs/heads/${branch}`])).trim();
     if (tip !== id) throw new Error('Branch tip changed. Refresh and select its latest commit.');
-    if (action === 'switch') await this.repo.checkout(branch);
-    if (action === 'merge') await this.repo.merge(`refs/heads/${branch}`);
+    await this.repo.merge(`refs/heads/${branch}`);
   }
 }

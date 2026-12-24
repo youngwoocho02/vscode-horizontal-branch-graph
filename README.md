@@ -51,6 +51,16 @@ In **Changed Files**, filter by path or change status. Toggle **Tree** and **Lis
 
 ## Work with branches
 
-Open **Branch actions** to create a branch at the selection. Select another local branch tip to switch to it or merge it into the current branch. Check the repository and target in the confirmation dialog. Plastic branch names use full paths such as `/main/task`. Plastic merges leave changes in the workspace for a separate check-in.
+Select a revision and choose **Switch to…** in the top toolbar to move the workspace there. The list offers:
+
+- branches that end at the revision
+- the revision itself, which leaves Git on a detached HEAD
+- the latest revision of its branch, or of every Git branch that contains the commit
+
+A Git branch that only exists on a remote becomes a new local branch. If a local branch of the same name exists, the list offers that one.
+
+Switching never discards local changes. Git carries them over and stops if the switch would overwrite one of them. Plastic SCM stops while tracked files have pending changes, and renames an unversioned file with `.private.0` when an incoming file needs its name. When a switch stops, a dialog lists the files in the way.
+
+Open **Branch actions** to create a branch at the selection, or select another local branch tip to merge it into the current branch. Check the repository and target in the confirmation dialog. Plastic branch names use full paths such as `/main/task`. Plastic merges leave changes in the workspace for a separate check-in.
 
 Git rows follow first parents from existing branch tips. A short commit ID can identify a row without a surviving branch name.

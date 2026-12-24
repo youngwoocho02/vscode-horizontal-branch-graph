@@ -43,6 +43,8 @@ let visible: Revision[] = [];
 let branches: string[] = [];
 let matches: Revision[] = [];
 const back: string[] = [];
+const switchButton = el('switch');
+switchButton.onclick = () => send({ type: 'switch', id: selected!.id });
 const allChanges = button(document.querySelector('header')!, 'View All Changes', openAll, 'Open all changed files in one diff editor (Enter)');
 allChanges.className = 'all-changes';
 const fileCount = text(allChanges, 'span', '');
@@ -88,6 +90,8 @@ function showDetails(show: boolean) {
 }
 
 function describe(item: Revision) {
+  switchButton.textContent = 'Switch to ' + item.displayId + '…';
+  switchButton.hidden = false;
   summary.replaceChildren();
   aside.scrollTop = 0;
   const head = text(summary, 'div', '');
@@ -112,10 +116,7 @@ function describe(item: Revision) {
   summary.append(actions);
   text(actions, 'summary', 'Branch actions');
   button(actions, 'Create branch', () => send({ type: 'branch', action: 'create', id: item.id }));
-  if (item.targets?.length) {
-    button(actions, 'Switch', () => send({ type: 'branch', action: 'switch', id: item.id }));
-    button(actions, 'Merge into current', () => send({ type: 'branch', action: 'merge', id: item.id }));
-  }
+  if (item.targets?.length) button(actions, 'Merge into current', () => send({ type: 'branch', action: 'merge', id: item.id }));
 }
 
 function short(id: string) {
@@ -226,6 +227,7 @@ function firstVisible() {
 
 function clearSelection() {
   ++key;
+  switchButton.hidden = true;
   setFileCount(0);
   selected = undefined;
   anchor = from = comparisonBase = undefined;

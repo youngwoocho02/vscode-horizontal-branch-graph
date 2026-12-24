@@ -47,7 +47,7 @@ function fileRow(root: string, change: Change): FileRow {
 }
 
 async function changeBranch(history: History, item: Revision, action: string) {
-  if (action !== 'create' && action !== 'switch' && action !== 'merge') return false;
+  if (action !== 'create' && action !== 'merge') return false;
   const targets = item.targets ?? [];
   if (action !== 'create' && !targets.length) return false;
   const creating = action === 'create';
@@ -55,11 +55,23 @@ async function changeBranch(history: History, item: Revision, action: string) {
     value: item.branch.startsWith('/') ? item.branch + '/' : '' }))?.trim()
     : targets.length === 1 ? targets[0] : await vscode.window.showQuickPick(targets, { title: 'Select a branch to ' + action });
   if (!name) return false;
-  const prompt = creating ? 'Create ' + name + ' at ' + item.displayId
-    : action === 'switch' ? 'Switch the workspace to ' + name : 'Merge ' + name + ' into the current branch';
+  const prompt = creating ? 'Create ' + name + ' at ' + item.displayId : 'Merge ' + name + ' into the current branch';
   const accept = action[0].toUpperCase() + action.slice(1);
   if (await vscode.window.showWarningMessage(prompt + '?', { modal: true, detail: history.root }, accept) !== accept) return false;
   await history.branchAction(action, name, item.id);
+  return true;
+}
+
+async function switchWorkspace(history: History, item: Revision) {
+  const target = await vscode.window.showQuickPick(history.switchTargets(item), {
+    title: 'Switch ' + history.root, placeHolder: 'Local changes are never discarded. If they block the switch, nothing changes.' });
+  if (!target) return false;
+  try {
+    await vscode.window.withProgress({ location: vscode.ProgressLocation.Notification, title: 'Switching to ' + target.label + '…' }, target.run);
+  } catch (error) {
+    const { stderr, message } = error as Error & { stderr?: string };
+    void vscode.window.showErrorMessage('Could not switch to ' + target.label, { modal: true, detail: stderr?.trim() || message });
+  }
   return true;
 }
 
@@ -138,6 +150,11 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
           if (item && await changeBranch(history, item, request.action)) await load(file);
           return;
         }
+        case 'switch': {
+          const item = items.get(request.id);
+          if (item && await switchWorkspace(history, item)) await load(file);
+          return;
+        }
         case 'select': {
           const { id, base, key, fork } = request;
           const item = items.get(id);
@@ -192,7 +209,7 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
       <input id="search" type="search" placeholder="Search history…" aria-label="Search history">
       <button id="filters">Branches</button><button id="home">Workspace</button>
       <button id="out" title="Zoom out">−</button><button id="fit">Fit</button><button id="in" title="Zoom in">+</button>
-      <button id="details">Details</button>
+      <button id="details">Details</button><button id="switch" title="Switch the workspace to the selected revision or its branch" hidden></button>
     </header>
     <div id="scope" hidden></div><div id="results" hidden></div><div id="filtersMenu" hidden></div>
     <main><div id="chart"><section tabindex="0"><div id="canvas"></div></section><canvas id="map"></canvas></div>

@@ -1,13 +1,21 @@
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { BranchAction, Change, History, Revision } from './history';
+import type { BranchAction, Change, History, Revision, SwitchTarget } from './history';
 
 export interface PlasticSource {
   id: string;
   root: string;
   read(limit: number): Promise<Revision[]>;
   provideHistoryItemChanges(id: string, parent?: string): Promise<Change[]>;
+}
+
+interface PendingItem {
+  codes: string[];
+  path?: string;
+  originalPath: string;
+  moved: boolean;
+  directory: boolean;
 }
 
 function changeset(id: string): string {
@@ -41,6 +49,11 @@ export class PlasticHistory implements History {
         else resolve(stdout);
       });
     });
+  }
+
+  private async branchTips(): Promise<{ id: string; name: string }[]> {
+    const output = await this.cm(['find', 'branch', '--format={changeset}:{name}', '--nototal']);
+    return Array.from(output.matchAll(/^(\d+):([^\r\n]+)/gm), ([, id, name]) => ({ id, name }));
   }
 
   private async revisions(ids: string[] | undefined, limit: number, through?: string): Promise<Revision[]> {
@@ -88,14 +101,10 @@ export class PlasticHistory implements History {
     } else {
       items = before ? await this.revisions(undefined, limit, String(Number(before) - 1)) : await this.source.read(limit);
     }
-    const raw = await this.cm(['find', 'branch', '--format={changeset}:{name}', '--nototal']);
     const tips = new Map<string, string[]>();
-    for (const line of raw.split(/\r?\n/)) {
-      const match = /^(\d+):(.+)$/.exec(line);
-      if (!match) continue;
-      const [, id, branch] = match;
+    for (const { id, name } of await this.branchTips()) {
       const names = tips.get(id) ?? [];
-      names.push(branch);
+      names.push(name);
       tips.set(id, names);
     }
     return items.map(item => {
@@ -120,23 +129,15 @@ export class PlasticHistory implements History {
         return [{ uri, modifiedUri: uri.with({ scheme: 'plastic', query: `ref=${encodeURIComponent('cs:' + id)}` }), status }];
       });
     }
-    const raw = await this.cm(['status', '--all', '--machinereadable', '--iscochanged', '--fieldseparator=\t']);
-    const [header, ...lines] = raw.split(/\r?\n/);
-    const base = /^\uFEFF?STATUS\t(\d+)\t/.exec(header)?.[1];
-    if (!base) throw new Error('Plastic workspace base changeset could not be resolved.');
-    const rows = lines.filter(Boolean).map(line => line.split('\t'));
-    const directoryMoves = rows.filter(row => /(?:^|\+)(?:MV|LM)(?:\+|$)/.test(row[0]) && row[4]?.toLowerCase() === 'true').sort((a, b) => b[3].length - a[3].length);
+    const { base, items } = await this.pending();
+    const directoryMoves = items.filter(item => item.moved && item.directory).sort((a, b) => b.path!.length - a.path!.length);
     const result: Change[] = [];
-    for (const row of rows) {
-      const codes = row[0].split('+');
-      const moved = codes.includes('MV') || codes.includes('LM');
-      if (row[moved ? 4 : 2]?.toLowerCase() === 'true') continue;
-      const filename = moved ? row[3] : row[1];
-      if (!filename) continue;
+    for (const { codes, path: filename, originalPath, moved, directory } of items) {
+      if (directory || !filename) continue;
       const status = moved ? 'R' : codes.some(code => ['DE', 'LD'].includes(code)) ? 'D' : codes.some(code => ['AD', 'CP', 'PR'].includes(code)) ? 'A' : codes.some(code => ['CH', 'RP'].includes(code)) ? 'M' : undefined;
       if (!status) continue;
-      const directoryMove = directoryMoves.find(move => filename.startsWith(move[3] + '/'));
-      const original = moved ? row[2] : directoryMove ? directoryMove[2] + filename.slice(directoryMove[3].length) : filename;
+      const directoryMove = directoryMoves.find(move => filename.startsWith(move.path + '/'));
+      const original = !moved && directoryMove ? directoryMove.originalPath + filename.slice(directoryMove.path!.length) : originalPath;
       const uri = vscode.Uri.file(path.resolve(this.root, filename));
       const originalUri = status === 'A' ? undefined : vscode.Uri.file(path.resolve(this.root, original)).with({ scheme: 'plastic', query: `ref=${encodeURIComponent('cs:' + base)}` });
       result.push({ uri, originalUri, modifiedUri: status === 'D' ? undefined : uri, status });
@@ -187,11 +188,47 @@ export class PlasticHistory implements History {
       await this.cm(['branch', 'create', `br:${branch}`, `--changeset=cs:${changeset(id)}`]);
       return;
     }
-    const status = await this.cm(['status', '--all', '--machinereadable', '--iscochanged', '--fieldseparator=\t']);
-    const [header, ...changes] = status.trim().split(/\r?\n/);
-    if (!/^\uFEFF?STATUS\t\d+\t/.test(header) || changes.some(line => line.trim())) throw new Error('Plastic workspace must be clean before switching or merging.');
-    const tips = await this.cm(['find', 'branch', '--format={changeset}:{name}', '--nototal']);
-    if (!tips.split(/\r?\n/).includes(`${changeset(id)}:${branch}`)) throw new Error('The Plastic branch tip changed. Refresh the history first.');
-    await this.cm(action === 'switch' ? ['switch', `br:${branch}`, '--noinput'] : ['merge', `br:${branch}`, '--merge', '--nointeractiveresolution']);
+    const tips = await this.branchTips();
+    if (!tips.some(tip => tip.id === id && tip.name === branch)) throw new Error('The Plastic branch tip changed. Refresh the history first.');
+    await this.changeWorkspace(['merge', `br:${branch}`, '--merge', '--nointeractiveresolution']);
+  }
+
+  async switchTargets(item: Revision): Promise<SwitchTarget[]> {
+    const tips = await this.branchTips();
+    const target = (label: string, description: string, spec: string) => ({ label, description, run: () => this.changeWorkspace(['switch', spec, '--noinput']) });
+    return [...tips.filter(tip => tip.id === item.id).map(tip => target(tip.name, 'Branch', 'br:' + tip.name)),
+      target(item.displayId, 'This changeset', 'cs:' + changeset(item.id)),
+      ...tips.filter(tip => tip.id !== item.id && tip.name === item.branch)
+        .map(tip => target(tip.name, 'Branch · latest changeset cs:' + tip.id, 'br:' + tip.name))];
+  }
+
+  private async changeWorkspace(args: string[]) {
+    await this.requireNoPendingChanges();
+    await this.cm(args);
+    void vscode.commands.executeCommand('plasticDiff.refresh');
+  }
+
+  private async pending(): Promise<{ base: string; items: PendingItem[] }> {
+    const raw = await this.cm(['status', '--all', '--machinereadable', '--iscochanged', '--fieldseparator=\t']);
+    const [header, ...lines] = raw.split(/\r?\n/);
+    const base = /^\uFEFF?STATUS\t(\d+)\t/.exec(header)?.[1];
+    if (!base) throw new Error('Plastic workspace base changeset could not be resolved.');
+    const items = lines.filter(Boolean).map(line => {
+      const row = line.split('\t');
+      const codes = row[0].split('+');
+      const moved = codes.includes('MV') || codes.includes('LM');
+      const [originalPath, path, directory] = moved ? row.slice(2) : [row[1], row[1], row[2]];
+      return { codes, path, originalPath, moved, directory: directory?.toLowerCase() === 'true' };
+    });
+    return { base, items };
+  }
+
+  private async requireNoPendingChanges() {
+    const { items } = await this.pending();
+    const tracked = items.filter(item => !item.codes.includes('PR'));
+    if (!tracked.length) return;
+    const names = tracked.slice(0, 10).map(item => item.path ? path.relative(this.root, item.path) : 'Unreadable status: ' + item.codes.join('+'));
+    if (tracked.length > names.length) names.push('… and ' + (tracked.length - names.length) + ' more');
+    throw new Error('Check in, shelve or undo these pending changes first:\n' + names.join('\n'));
   }
 }
