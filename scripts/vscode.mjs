@@ -21,6 +21,10 @@ export async function openGraph(window) {
   await window.locator('.quick-input-widget input').first().fill('>Open Horizontal Branch Graph');
   await window.locator('.quick-input-list .monaco-list-row').first().waitFor();
   await window.keyboard.press('Enter');
+  return findGraph(window);
+}
+
+export function findGraph(window) {
   return waitFor(async () => {
     for (const candidate of window.frames()) if (await candidate.locator('.dot').count().catch(() => 0)) return candidate;
   });

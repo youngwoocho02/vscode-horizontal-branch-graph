@@ -1,4 +1,5 @@
 // Opens a modified, an added and a deleted image from the graph and checks that VS Code draws them.
+// Then checks that a window reload restores the graph.
 // Uses a temporary Git repository, or an existing workspace whose revision changes the same three files:
 //   node scripts/test-images.mjs <workspace> <revision> <extension folder>...
 import assert from 'node:assert/strict';
@@ -6,7 +7,7 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { launch, openGraph, select, waitFor } from './vscode.mjs';
+import { findGraph, launch, openGraph, select, waitFor } from './vscode.mjs';
 
 const pictures = { 'edit.png': 2, 'fresh.png': 1, 'lost.png': 1 };
 const temporary = mkdtempSync(join(tmpdir(), 'branch-graph-images-'));
@@ -42,7 +43,14 @@ try {
     }, count));
     assert.equal(await window.locator('.editor-group-container').count(), 2);
   }
-  console.log('Image comparison passed');
+  await window.evaluate(() => { globalThis.beforeReload = true; });
+  await window.keyboard.press('Control+Shift+P');
+  await window.locator('.quick-input-widget input').first().fill('>Developer: Reload Window');
+  await window.locator('.quick-input-list .monaco-list-row').first().waitFor();
+  await window.keyboard.press('Enter');
+  await waitFor(() => window.evaluate(() => !globalThis.beforeReload).catch(() => false));
+  await select(await findGraph(window), revision);
+  console.log('Image comparison and window reload passed');
 } catch (error) {
   await window?.screenshot({ path: join(tmpdir(), 'branch-graph-images-failure.png') });
   throw error;

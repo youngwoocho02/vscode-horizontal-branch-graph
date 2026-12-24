@@ -87,11 +87,19 @@ async function resolveFile(root: string, name: string) {
   return selected && path.resolve(root, selected);
 }
 
-function showGraph(context: vscode.ExtensionContext, history: History, initialFile?: string) {
+function createPanel(history: History) {
+  return vscode.window.createWebviewPanel('branchExplorer', 'Branches · ' + path.basename(history.root),
+    vscode.ViewColumn.Active, { retainContextWhenHidden: true });
+}
+
+function sourceKey({ id, root }: History) {
+  return id + ':' + root;
+}
+
+function showGraph(context: vscode.ExtensionContext, panel: vscode.WebviewPanel, history: History, initialFile?: string) {
   const dist = vscode.Uri.joinPath(context.extensionUri, 'dist');
-  const panel = vscode.window.createWebviewPanel('branchExplorer', 'Branches · ' + path.basename(history.root),
-    vscode.ViewColumn.Active, { enableScripts: true, localResourceRoots: [dist], retainContextWhenHidden: true });
   const view = panel.webview;
+  view.options = { enableScripts: true, localResourceRoots: [dist] };
   const asset = (name: string) => view.asWebviewUri(vscode.Uri.joinPath(dist, name));
   const send = (message: Update) => view.postMessage(message);
   const items = new Map<string, Revision>();
@@ -209,7 +217,7 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
     <meta charset="utf-8">
     <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src ${view.cspSource}; style-src ${view.cspSource}">
     <link rel="stylesheet" href="${asset('graph.css')}"></head>
-    <body><header>
+    <body data-source="${sourceKey(history).replace(/[&"]/g, c => '&#' + c.charCodeAt(0) + ';')}"><header>
       <button id="refresh" title="Refresh history">↻</button><button id="older">Load older</button>
       <button id="back" title="Previous selection" disabled>←</button>
       <input id="search" type="search" placeholder="Search history…" aria-label="Search history">
@@ -229,6 +237,11 @@ function showGraph(context: vscode.ExtensionContext, history: History, initialFi
 
 export function activate(context: vscode.ExtensionContext) {
   const panels = new Map<string, ReturnType<typeof showGraph>>();
+  function show(history: History, file?: string, panel = createPanel(history)) {
+    const key = sourceKey(history);
+    panels.set(key, showGraph(context, panel, history, file));
+    panel.onDidDispose(() => panels.delete(key));
+  }
   async function open(source?: vscode.SourceControl, file?: string) {
     const sources = (await repositories()).filter(s => !file || inside(s.root, file));
     const match = sources.find(s => s.id === source?.id && s.root === source.rootUri?.fsPath);
@@ -239,14 +252,17 @@ export function activate(context: vscode.ExtensionContext) {
     const selected = match ?? (sources.length === 1 ? sources[0] : (await vscode.window.showQuickPick(
       sources.map(history => ({ label: history.root, description: history.id, history })), { title: 'Horizontal Branch Graph' }))?.history);
     if (!selected) return;
-    const key = selected.id + ':' + selected.root;
-    const existing = panels.get(key);
+    const existing = panels.get(sourceKey(selected));
     if (existing) return existing.reveal(file);
-    const graph = showGraph(context, selected, file);
-    panels.set(key, graph);
-    graph.panel.onDidDispose(() => panels.delete(key));
+    show(selected, file);
+  }
+  /** Fills the tab that VS Code keeps when its window reloads. */
+  async function restore(panel: vscode.WebviewPanel, state?: { source?: string; file?: string }) {
+    const history = (await repositories()).find(source => sourceKey(source) === state?.source);
+    if (!history || panels.has(sourceKey(history))) return panel.dispose();
+    show(history, state?.file && path.resolve(history.root, state.file), panel);
   }
   context.subscriptions.push(vscode.commands.registerCommand('branchExplorer.open', open),
     vscode.commands.registerCommand('branchExplorer.file', (uri?: vscode.Uri) => open(undefined, (uri ?? vscode.window.activeTextEditor?.document.uri)?.fsPath)),
-    { dispose: () => panels.forEach(graph => graph.panel.dispose()) });
+    vscode.window.registerWebviewPanelSerializer('branchExplorer', { deserializeWebviewPanel: restore }));
 }

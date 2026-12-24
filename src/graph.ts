@@ -4,6 +4,9 @@ import { review } from './details';
 import type { Request, Revision, Update } from './history';
 
 interface Preferences {
+  /** The repository and file of this graph, so its tab can be restored. */
+  source?: string;
+  file?: string;
   pins: string[];
   hidden: string[];
   hideMerged: boolean;
@@ -19,6 +22,7 @@ declare function acquireVsCodeApi(): {
 };
 const api = acquireVsCodeApi();
 const prefs: Preferences = api.getState() ?? { pins: [], hidden: [], hideMerged: false, zoom: 106, details: true };
+prefs.source = document.body.dataset.source;
 const el = (id: string) => document.getElementById(id)!;
 const search = el('search') as HTMLInputElement;
 const aside = document.querySelector('aside')!;
@@ -366,7 +370,8 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
   current = data.current;
   currentBranch = data.branch;
   more = data.more;
-  file = data.file;
+  file = prefs.file = data.file;
+  save();
   if (changedFile) {
     scope = 'All';
     search.value = '';
