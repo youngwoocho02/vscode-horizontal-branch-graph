@@ -1,5 +1,8 @@
 import type { Uri } from 'vscode';
 
+export const pageSize = 50;
+export const contextSize = pageSize / 2;
+
 export interface Revision {
   id: string;
   displayId: string;
@@ -43,6 +46,7 @@ export interface SwitchTarget {
 export interface History {
   id: string;
   root: string;
+  batchSize(file?: string, before?: string, target?: string): number;
   currentHistoryItemRef?: { revision?: string; name?: string };
   readPage(offset: number, limit: number, file?: string, before?: string): Promise<Revision[]>;
   provideHistoryItemChanges(id: string, parent?: string): Promise<Change[]>;
@@ -52,12 +56,12 @@ export interface History {
 }
 
 export type Update =
-  | { type: 'graph'; items: Revision[]; current?: string; branch?: string; more: boolean; append: boolean; file?: string; target?: string }
+  | { type: 'graph'; items: Revision[]; current?: string; branch?: string; more: boolean; append: boolean; file?: string; target?: string; scan: boolean }
   | { type: 'files'; key: number; files: FileRow[]; base?: string }
-  | { type: 'error'; message: string; key?: number };
+  | { type: 'error'; message: string; key?: number; scan?: boolean };
 
 export type Request =
-  | { type: 'refresh' | 'older' | 'all'; target?: string; path?: string }
+  | { type: 'refresh' | 'older' | 'all' | 'scan'; target?: string; path?: string }
   | { type: 'select'; id: string; base?: string; key: number; fork: boolean }
   | { type: 'open' | 'history'; key: number; index?: number }
   | { type: 'switch'; id: string }

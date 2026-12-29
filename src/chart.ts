@@ -149,6 +149,8 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
     points.clear();
     let day = '';
     let lastLabel = -Infinity;
+    const labelGap = width() * .8;
+    const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
     const spans = new Map<string, number[]>();
     rows.forEach((item, index) => {
       const x = xAt(index);
@@ -156,8 +158,8 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
       const span = spans.get(item.branch) ?? [x, x];
       span[1] = x;
       spans.set(item.branch, span);
-      const date = new Date(item.timestamp).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-      if ((date !== day || x - lastLabel > width() * .8) && x - lastLabel >= 106) {
+      const date = Number.isFinite(item.timestamp) ? dateFormat.format(item.timestamp) : '';
+      if ((date !== day || x - lastLabel > labelGap) && x - lastLabel >= 106) {
         const stamp = document.createElement('span');
         stamp.textContent = date;
         stamp.style.left = x - padding() + 5 + 'px';

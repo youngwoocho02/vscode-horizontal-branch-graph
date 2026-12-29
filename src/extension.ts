@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { GitExtension, GitHistory } from './git';
 import { PlasticHistory, PlasticSource } from './plastic';
-import { Change, FileRow, History, Revision, Update, Request } from './history';
+import { Change, FileRow, History, Revision, Update, Request, pageSize } from './history';
 
 async function repositories(): Promise<History[]> {
   const sources: History[] = [];
@@ -104,50 +104,48 @@ function showGraph(context: vscode.ExtensionContext, panel: vscode.WebviewPanel,
   const send = (message: Update) => view.postMessage(message);
   const items = new Map<string, Revision>();
   let file = initialFile;
-  let busy = false;
+  let pending = Promise.resolve();
   let selection: { key: number; comparison: Promise<{ title: string; changes: Change[]; from?: string }> } | undefined;
 
-  async function read(append: boolean, target: string | undefined, count: number) {
-    const size = 50;
+  async function read(name: string | undefined, append: boolean, target: string | undefined, scan: boolean) {
+    if (name && !inside(history.root, name)) throw Error('Select a file in this repository');
     const page: Revision[] = [];
     const start = append ? items.size : 0;
     const previous = append ? Array.from(items.keys()).at(-1) : undefined;
+    const count = scan ? history.batchSize(name, previous, target) :
+      !append && name === file ? Math.max(items.size, pageSize) : pageSize;
     let full = false;
     do {
-      const batch = await history.readPage(start + page.length, size, file, page.at(-1)?.id ?? previous);
+      const size = Math.min(count - page.length, start + page.length ? history.batchSize(name) : pageSize);
+      const batch = await history.readPage(start + page.length, size, name, page.at(-1)?.id ?? previous);
       page.push(...batch);
       full = batch.length === size;
     } while (full && page.length < count);
+    file = name;
     if (!append) {
       items.clear();
       selection = undefined;
     }
     const prior = items.size;
     for (const item of page) items.set(item.id, item);
-    await send({ type: 'graph', items: page, current: history.currentHistoryItemRef?.revision,
+    await send({ type: 'graph', items: page, scan, current: history.currentHistoryItemRef?.revision,
       branch: history.currentHistoryItemRef?.name, append, target, file: file && relative(history.root, file), more: full && items.size > prior });
   }
 
-  async function load(name?: string, append = false, target?: string) {
-    if (busy) throw Error('History is still loading');
-    if (name && !inside(history.root, name)) throw Error('Select a file in this repository');
-    busy = true;
-    const before = file;
-    file = name;
-    try {
-      await read(append, target, !append && name === before ? items.size : 0);
-    } catch (error) {
-      file = before;
-      throw error;
-    } finally {
-      busy = false;
-    }
+  // Keep page cursors in order when a refresh or file change arrives during a search.
+  function load(name?: string, append = false, target?: string, scan = false) {
+    const task = pending.then(() => read(append ? file : name, append, target, scan));
+    pending = task.catch(() => {});
+    return task;
   }
 
   view.onDidReceiveMessage(async (request: Request) => {
     const key = 'key' in request ? request.key : undefined;
     try {
       switch (request.type) {
+        case 'scan':
+          await load(file, true, request.target, true);
+          return;
         case 'refresh':
         case 'all':
         case 'older': {
@@ -210,7 +208,7 @@ function showGraph(context: vscode.ExtensionContext, panel: vscode.WebviewPanel,
       }
     } catch (error) {
       if (key !== undefined && selection?.key !== key) return;
-      await send({ type: 'error', message: String(error), key });
+      await send({ type: 'error', message: String(error), key, scan: request.type === 'scan' });
     }
   });
   view.html = `<!doctype html><html><head>
@@ -220,7 +218,7 @@ function showGraph(context: vscode.ExtensionContext, panel: vscode.WebviewPanel,
     <body data-source="${sourceKey(history).replace(/[&"]/g, c => '&#' + c.charCodeAt(0) + ';')}"><header>
       <button id="refresh" title="Refresh history">↻</button><button id="older">Load older</button>
       <button id="back" title="Previous selection" disabled>←</button>
-      <input id="search" type="search" placeholder="Search history…" aria-label="Search history">
+      <input id="search" type="search" placeholder="ID or commit message…" aria-label="Search history">
       <button id="filters">Branches</button><button id="home">Workspace</button>
       <button id="out" title="Zoom out">−</button><button id="fit">Fit</button><button id="in" title="Zoom in">+</button>
       <button id="details">Details</button><button id="switch" title="Switch the workspace to the selected revision or its branch" hidden></button>

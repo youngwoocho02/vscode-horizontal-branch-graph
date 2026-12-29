@@ -36,7 +36,9 @@ VS Code에서 브랜치가 갈라진 지점부터 다시 병합된 지점까지 
 ## 필요한 이력 찾기
 
 - 탐색기에서 파일을 우클릭하고 **Show File History in Horizontal Branch Graph**를 선택합니다. 검색창에 `file:src/graph.ts`를 입력하고 `Enter`를 눌러도 됩니다. **All history**로 전체 이력에 돌아갑니다.
-- 검색창에서 `author:alex branch:main`, `merge:true`, `after:2026-01-01`, `before:2026-03-01`, `cs:120` 등을 사용합니다. 검색 대상은 현재 표시한 브랜치의 불러온 판본입니다. **Load older**로 50개씩 추가하고 `Enter`로 결과를 순회합니다.
+- `Ctrl+F`로 검색창에 커밋 제목의 일부, Git 해시 앞부분, Plastic 번호(`120` 또는 `cs:120`)를 입력합니다. **Load older**를 누르지 않아도 현재 파일과 브랜치 필터 범위에서 이전 이력까지 자동으로 찾습니다. Plastic 번호와 같은 판본이 있으면 맨 위에 표시합니다.
+- 결과를 클릭하거나 `Enter`를 누르면 해당 위치와 변경 파일이 열립니다. `Enter`를 다시 누르면 다음 결과로 이동합니다. **More matches**로 결과를 더 보고 `Esc`로 검색을 종료합니다. **Load older**는 그래프를 50개씩 직접 확장할 때 사용합니다.
+- 여러 단어를 함께 찾거나 큰따옴표로 문구를 묶고 `author:alex branch:main`, `merge:true`, `after:2026-01-01`, `before:2026-03-01` 등의 조건을 추가할 수 있습니다.
 - 브랜치 이름을 클릭해 연결선을 강조합니다. **Branches**에서 별표로 상단에 고정하고 표시할 브랜치를 고릅니다. **Current**는 작업 브랜치, **Related**는 선택한 브랜치와 직접 연결된 브랜치를 함께 표시합니다.
 
 ## 화면 조작

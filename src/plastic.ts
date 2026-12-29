@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process';
 import * as path from 'node:path';
 import * as vscode from 'vscode';
-import type { BranchAction, Change, History, Revision, SwitchTarget } from './history';
+import { BranchAction, Change, History, Revision, SwitchTarget, contextSize } from './history';
 
 export interface PlasticSource {
   id: string;
@@ -35,7 +35,15 @@ function xmlField(block: string, field: string): string {
 
 export class PlasticHistory implements History {
   private readonly known = new Map<string, Revision>();
+  private readonly tips = new Map<string, string[]>();
   constructor(private source: PlasticSource) {}
+
+  batchSize(file?: string, before?: string, target?: string) {
+    // File history uses an explicit list of IDs on the command line.
+    if (file) return 250;
+    const distance = before && target && /^\d+$/.test(target) ? Number(before) - Number(target) : 0;
+    return distance > 0 ? Math.min(distance + contextSize, 5000) : 5000;
+  }
 
   get id() { return this.source.id; }
   get root() { return this.source.root; }
@@ -76,7 +84,9 @@ export class PlasticHistory implements History {
       };
     });
     if (!items.length) return [];
-    const merges = await this.cm(['find', 'merge', 'where ' + items.map(item => 'dstchangeset = ' + item.id).join(' or '), '--format={srcchangeset}:{dstchangeset}:{type}', '--nototal']);
+    const destinations = ids ? items.map(item => 'dstchangeset = ' + item.id).join(' or ') :
+      `dstchangeset >= ${items.at(-1)!.id} and dstchangeset <= ${items[0].id}`;
+    const merges = await this.cm(['find', 'merge', 'where ' + destinations, '--format={srcchangeset}:{dstchangeset}:{type}', '--nototal']);
     const byId = new Map(items.map(item => [item.id, item]));
     for (const line of merges.split(/\r?\n/)) {
       const [source, destination, type] = line.split(':');
@@ -88,9 +98,15 @@ export class PlasticHistory implements History {
 
   async readPage(offset: number, limit: number, file?: string, before?: string): Promise<Revision[]> {
     if (!offset) {
-      const [header, workspace] = await Promise.all([
-        this.cm(['status', '--header', '--machinereadable', '--fieldseparator=\t']), this.cm(['wi']),
+      const [header, workspace, tips] = await Promise.all([
+        this.cm(['status', '--header', '--machinereadable', '--fieldseparator=\t']), this.cm(['wi']), this.branchTips(),
       ]);
+      this.tips.clear();
+      for (const { id, name } of tips) {
+        const names = this.tips.get(id) ?? [];
+        names.push(name);
+        this.tips.set(id, names);
+      }
       this.currentHistoryItemRef = { revision: changeset(header.trim().split('\t')[1]), name: workspace.match(/(\/[^@\r\n]*)@/)?.[1] };
     }
     let items: Revision[];
@@ -101,15 +117,9 @@ export class PlasticHistory implements History {
     } else {
       items = before ? await this.revisions(undefined, limit, String(Number(before) - 1)) : await this.source.read(limit);
     }
-    const tips = new Map<string, string[]>();
-    for (const { id, name } of await this.branchTips()) {
-      const names = tips.get(id) ?? [];
-      names.push(name);
-      tips.set(id, names);
-    }
     return items.map(item => {
       this.known.set(item.id, item);
-      const badges = tips.get(item.id) ?? [];
+      const badges = this.tips.get(item.id) ?? [];
       return { ...item, badges, targets: badges.filter(name => name !== this.currentHistoryItemRef?.name) };
     });
   }

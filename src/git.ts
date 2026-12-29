@@ -53,6 +53,7 @@ const rowOf = (ref: Ref) => ref.kind === 'local' ? ref.name : badgeOf(ref);
 
 export class GitHistory implements History {
   readonly id = 'git';
+  batchSize() { return 2000; }
   private snapshot?: Snapshot;
 
   constructor(private readonly git: Git, private readonly repo: Repository) {}

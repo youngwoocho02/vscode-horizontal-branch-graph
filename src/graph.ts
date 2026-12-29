@@ -1,7 +1,7 @@
 import './graph.css';
 import { chart } from './chart';
 import { review } from './details';
-import type { Request, Revision, Update } from './history';
+import { Request, Revision, Update, contextSize, pageSize } from './history';
 
 interface Preferences {
   /** The repository and file of this graph, so its tab can be restored. */
@@ -43,9 +43,19 @@ let file: string | undefined;
 let key = 0;
 let more = false;
 let seeking: string | undefined;
+// A search can read ahead without changing the scale or position of the graph.
+let displayCount = 0;
+let searchable: Revision[] = [];
 let visible: Revision[] = [];
 let branches: string[] = [];
 let matches: Revision[] = [];
+let oldest: string | undefined;
+let scanning = false;
+let searchTimer: number | undefined;
+const resultStep = 40;
+let resultLimit = resultStep;
+let pendingMatch: number | undefined;
+let lastMatch: Revision | undefined;
 const back: string[] = [];
 const switchButton = el('switch');
 switchButton.onclick = () => send({ type: 'switch', id: selected!.id });
@@ -172,6 +182,7 @@ function inspect(item: Revision, base?: string, mode: 'parent' | 'compare' | 'fo
 
 function choose(item: Revision, compare = false) {
   seeking = undefined;
+  pendingMatch = undefined;
   const start = anchor ?? (compare ? from ?? selected?.id : undefined);
   anchor = undefined;
   if (compare || start) showDetails(true);
@@ -182,8 +193,17 @@ function choose(item: Revision, compare = false) {
 
 function go(item?: Revision, compare = false) {
   if (!item) return;
+  if (!visible.includes(item) && searchable.includes(item)) {
+    displayCount = Math.min(rows.size, [...rows.keys()].indexOf(item.id) + 1 + contextSize);
+    draw();
+  }
   choose(item, compare);
   graph.focus(item.id);
+}
+
+function changesetNumber() {
+  if (!prefs.source?.startsWith('plastic:')) return;
+  return /^(?:cs:)?(\d+)$/i.exec(search.value.trim())?.[1];
 }
 
 function query() {
@@ -193,17 +213,38 @@ function query() {
     const arg = value.slice(value.indexOf(':') + 1);
     if (value.startsWith('merge:')) return (item: Revision) => (item.parentIds.length > 1) === (arg === 'true');
     if (value.startsWith('cs:')) return (item: Revision) => item.displayId === value;
-    if (value.startsWith('after:')) return (item: Revision) => item.timestamp >= Date.parse(arg + 'T00:00');
-    if (value.startsWith('before:')) return (item: Revision) => item.timestamp < Date.parse(arg + 'T00:00');
+    if (value.startsWith('after:') || value.startsWith('before:')) {
+      const date = Date.parse(arg + 'T00:00');
+      return (item: Revision) => value.startsWith('after:') ? item.timestamp >= date : item.timestamp < date;
+    }
     if (value.startsWith('author:')) return (item: Revision) => item.author.toLowerCase().includes(arg);
     if (value.startsWith('branch:')) return (item: Revision) => item.branch.toLowerCase().includes(arg);
     return (item: Revision) => [item.id, item.message, item.branch, item.author, ...(item.badges ?? [])]
       .some(s => s.toLowerCase().includes(value));
   });
-  matches = filters.length ? visible.filter(item => filters.every(test => test(item))) : [];
+  matches = filters.length ? searchable.filter(item => filters.every(test => test(item))) : [];
+  const number = changesetNumber();
+  const exact = number && rows.get(number);
+  if (exact) {
+    matches = searchable.includes(exact) ? [exact, ...matches.filter(item => item !== exact)] : [];
+  }
   status.textContent = (filters.length ? matches.length + ' matches · ' : '') + visible.length + ' revisions · ' +
-    branches.length + ' branches' + (more ? ' · more available' : '') + '    |    Shift + click to compare';
+    branches.length + ' branches' + (more || rows.size > displayCount ? ' · more available' : '') + '    |    Shift + click to compare';
   return filters.length ? new Set(matches.map(item => item.id)) : undefined;
+}
+
+function needsOlder() {
+  const term = search.value.trim();
+  if (!more || !term || term.startsWith('file:')) return false;
+  const number = changesetNumber();
+  if (number) return !rows.has(number) && Number(number) < Number(oldest);
+  return matches.length < resultLimit || (pendingMatch !== undefined && pendingMatch >= matches.length);
+}
+
+function jumpToMatch(item: Revision) {
+  lastMatch = item;
+  showDetails(true);
+  go(item);
 }
 
 function suggestions() {
@@ -215,14 +256,41 @@ function suggestions() {
     return;
   }
   if (!name) {
+    text(results, 'p', 'Commit message, Git ID or changeset number · Enter to jump · Esc to stop');
     text(results, 'p', 'author:  ·  branch:  ·  merge:true  ·  after:YYYY-MM-DD  ·  before:YYYY-MM-DD  ·  cs:  ·  file:path');
     return;
   }
-  for (const item of matches.slice(0, 40)) {
-    button(results, item.displayId + '   ' + item.branch + '   ·   ' + item.subject, () => go(item));
+  const number = changesetNumber();
+  if (number && rows.has(number) && matches[0]?.id !== number) {
+    text(results, 'p', 'cs:' + number + ' hidden by branch filters');
   }
-  if (!matches.length) text(results, 'p', 'No matches in visible history');
-  if (more) button(results, 'Search older revisions', () => load('older'));
+  for (const item of matches.slice(0, resultLimit)) {
+    button(results, item.displayId + '   ·   ' + item.subject + '   ·   ' + item.branch, () => jumpToMatch(item),
+      [item.displayId, item.branch, item.author, item.message].join('\n'));
+  }
+  if (needsOlder()) text(results, 'p', 'Searching older revisions… · Esc to stop');
+  else if (!matches.length && !(number && rows.has(number))) text(results, 'p', 'No matches in visible history');
+  if (matches.length > resultLimit || more && matches.length >= resultLimit && !number) {
+    button(results, 'More matches', () => {
+      resultLimit += resultStep;
+      continueSearch();
+    });
+  }
+}
+
+function continueSearch() {
+  if (results.hidden && pendingMatch === undefined) return;
+  const moreNeeded = needsOlder();
+  if (pendingMatch !== undefined && (!moreNeeded || !changesetNumber() && matches[pendingMatch])) {
+    const item = matches[pendingMatch] ?? matches[0];
+    pendingMatch = undefined;
+    if (item) return jumpToMatch(item);
+  }
+  suggestions();
+  if (!scanning && moreNeeded) {
+    scanning = true;
+    send({ type: 'scan', target: changesetNumber() });
+  }
 }
 
 function firstVisible() {
@@ -240,8 +308,7 @@ function clearSelection() {
   el('back').toggleAttribute('disabled', true);
 }
 
-function draw(filterChanged = false) {
-  const all = [...rows.values()];
+function filterBranches(all: Revision[]) {
   const tips = new Map<string, Revision>();
   for (const row of all) if (!tips.has(row.branch)) tips.set(row.branch, row);
   const merged = new Set(all.filter(row => row.merged).map(row => row.branch));
@@ -256,13 +323,23 @@ function draw(filterChanged = false) {
     if (source.branch === active) related.add(row.branch);
     if (index > 0 && tips.get(source.branch) === source) merged.add(source.branch);
   }
-  branches = [...tips.keys()].filter(name => !prefs.hidden.includes(name) &&
-    !(prefs.hideMerged && name !== main && merged.has(name)) &&
-    (scope === 'All' || (scope === 'Current' ? name === main : related.has(name))));
+  const shown = new Set([...tips.keys()].filter(name => {
+    if (prefs.hidden.includes(name) || prefs.hideMerged && name !== main && merged.has(name)) return false;
+    return scope === 'All' || (scope === 'Current' ? name === main : related.has(name));
+  }));
+  searchable = all.filter(row => shown.has(row.branch));
+  el('filters').textContent = 'Branches · ' + shown.size + (shown.size < tips.size ? '/' + tips.size : '');
+  return { shown, main };
+}
+
+function draw(filterChanged = false) {
+  const all = [...rows.values()];
+  const { shown, main } = filterBranches(all);
+  el('older').hidden = !more && displayCount >= all.length;
+  visible = all.slice(0, displayCount).filter(row => shown.has(row.branch));
+  branches = [...new Set(visible.map(row => row.branch))];
   const priority = (name: string) => prefs.pins.includes(name) ? 0 : name === main ? 1 : 2;
   branches.sort((a, b) => priority(a) - priority(b) || a.split('/').length - b.split('/').length || a.localeCompare(b));
-  const shown = new Set(branches);
-  visible = all.filter(row => shown.has(row.branch));
   if (filterChanged || selected && rows.get(selected.id) === selected) {
     const available = new Set(visible.map(item => item.id));
     const retained = back.filter(id => available.has(id));
@@ -279,7 +356,6 @@ function draw(filterChanged = false) {
   if (highlight && !shown.has(highlight)) highlight = undefined;
   graph.draw({ rows: visible.slice().reverse(), branches, pins: prefs.pins, current, selected: selected?.id,
     base: comparisonBase, matches: query(), highlight });
-  el('filters').textContent = 'Branches · ' + branches.length + (branches.length < tips.size ? '/' + tips.size : '');
   if (filterChanged) graph.focus(selected?.id);
 }
 
@@ -307,6 +383,7 @@ function branchMenu() {
   function rebuild() {
     list.replaceChildren();
     const names = new Set([...rows.values()].map(row => row.branch));
+    const shown = new Set(searchable.map(row => row.branch));
     const groups = new Map<string, HTMLElement>();
     for (const name of [...names].sort()) {
       if (!name.toLowerCase().includes(filter.value.toLowerCase())) continue;
@@ -322,7 +399,7 @@ function branchMenu() {
       const pin = button(entry, prefs.pins.includes(name) ? '★' : '☆', () => { toggle(prefs.pins, name); draw(); rebuild(); }, 'Pin branch');
       pin.className = 'pin';
       const toggleButton = button(entry, name, () => { toggle(prefs.hidden, name); draw(true); rebuild(); });
-      toggleButton.className = branches.includes(name) ? 'shown' : 'dim';
+      toggleButton.className = shown.has(name) ? 'shown' : 'dim';
     }
   }
   filter.oninput = rebuild;
@@ -330,6 +407,8 @@ function branchMenu() {
 }
 
 function load(type: 'refresh' | 'older' | 'all', target?: string) {
+  pendingMatch = undefined;
+  results.hidden = true;
   seeking = target;
   status.textContent = target ? 'Finding revision · Esc to stop' : 'Loading history…';
   send({ type, target });
@@ -337,6 +416,7 @@ function load(type: 'refresh' | 'older' | 'all', target?: string) {
 
 function loadFile(name: string) {
   if (!name.trim()) return;
+  pendingMatch = undefined;
   search.value = '';
   results.hidden = true;
   send({ type: 'refresh', path: name.trim() });
@@ -344,6 +424,13 @@ function loadFile(name: string) {
 
 window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
   if (data.type === 'error') {
+    if (data.scan) {
+      scanning = false;
+      if (results.hidden) return;
+      pendingMatch = undefined;
+      results.replaceChildren();
+      text(results, 'p', data.message);
+    }
     if (data.key !== undefined && data.key !== key) return;
     status.textContent = data.message;
     if (data.key !== undefined && !el('review').childElementCount) el('review').textContent = data.message;
@@ -367,12 +454,23 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
     anchor = from = comparisonBase = undefined;
   }
   for (const row of data.items) rows.set(row.id, row);
+  oldest = data.items.at(-1)?.id ?? oldest;
   current = data.current;
   currentBranch = data.branch;
   more = data.more;
+  if (data.scan) {
+    scanning = false;
+    filterBranches([...rows.values()]);
+    graph.update({ matches: query() });
+    continueSearch();
+    return;
+  }
+  if (changedFile) displayCount = 0;
+  displayCount = Math.min(rows.size, data.append ? displayCount + pageSize : Math.max(pageSize, displayCount));
   file = prefs.file = data.file;
   save();
   if (changedFile) {
+    pendingMatch = undefined;
     scope = 'All';
     search.value = '';
     results.hidden = true;
@@ -384,53 +482,67 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
     text(banner, 'strong', file);
     button(banner, 'All history ×', () => load('all'));
   }
-  el('older').hidden = !more;
   menu.hidden = true;
   draw();
   if (changedFile && prefs.zoom < 70) graph.resetZoom();
-  if (!results.hidden) suggestions();
   if (data.target && data.target === seeking && !rows.has(data.target) && more) {
     load('older', data.target);
     return;
   }
   const target = data.target && data.target === seeking ? data.target : undefined;
-  const destination = target && visible.find(item => item.id === target);
+  const destination = target && searchable.find(item => item.id === target);
   if (destination) go(destination);
   else if (!data.append) {
-    const initial = visible.find(item => item.id === selected?.id) ?? firstVisible();
+    const initial = searchable.find(item => item.id === selected?.id) ?? firstVisible();
     selected = undefined;
-    if (initial) go(initial);
+    if (initial && !results.hidden) inspect(initial, initial.parentIds[0]);
+    else if (initial) go(initial);
     else clearSelection();
   } else graph.focus(selected?.id);
+  if (!results.hidden) continueSearch();
   if (target && !destination) {
     seeking = undefined;
     status.textContent = rows.has(target) ? 'Revision hidden by branch filters' : 'Revision not found';
   }
 });
 
-search.onfocus = suggestions;
-search.oninput = () => {
+function openSearch() {
+  if (!results.hidden) return;
+  results.hidden = false;
+  continueSearch();
+}
+search.onfocus = search.onclick = openSearch;
+search.oninput = event => {
+  clearTimeout(searchTimer);
   seeking = undefined;
+  pendingMatch = undefined;
+  lastMatch = undefined;
+  resultLimit = resultStep;
+  results.scrollTop = 0;
   graph.update({ matches: query() });
   suggestions();
   graph.focus(matches[0]?.id);
+  if (!(event as InputEvent).isComposing) searchTimer = window.setTimeout(continueSearch, 250);
 };
 search.onkeydown = e => {
-  if (e.key !== 'Enter') return;
+  if (e.key !== 'Enter' || e.isComposing) return;
+  clearTimeout(searchTimer);
   const term = search.value.trim();
   if (term.startsWith('file:')) return loadFile(term.slice(5));
-  const target = /^cs:\d+$/i.test(term) ? term.slice(3) : undefined;
-  if (!matches.length && target && rows.has(target)) {
-    status.textContent = 'Revision hidden by branch filters';
-    return;
-  }
-  if (!matches.length && more) return load('older', target);
-  if (!matches.length) return;
-  go(matches[(matches.indexOf(selected!) + 1) % matches.length]);
+  if (!term) return;
+  pendingMatch = lastMatch && lastMatch === selected ? matches.indexOf(lastMatch) + 1 : 0;
+  continueSearch();
 };
 el('refresh').onclick = () => load('refresh');
-el('older').onclick = () => load('older');
+el('older').onclick = () => {
+  if (displayCount >= rows.size) return load('older');
+  displayCount = Math.min(rows.size, displayCount + pageSize);
+  draw();
+  graph.focus(selected?.id);
+};
 el('home').onclick = () => {
+  pendingMatch = undefined;
+  results.hidden = true;
   prefs.hidden = [];
   prefs.hideMerged = false;
   scope = 'All';
@@ -455,13 +567,17 @@ el('filters').onclick = () => {
 document.addEventListener('pointerdown', e => {
   const target = e.target as HTMLElement;
   if (!target.closest('#filtersMenu,#filters')) menu.hidden = true;
-  if (!target.closest('#results,#search')) results.hidden = true;
+  if (!target.closest('#results,#search')) {
+    pendingMatch = undefined;
+    results.hidden = true;
+  }
 });
 document.addEventListener('keydown', e => {
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'f') {
-    e.preventDefault(); search.focus(); search.select(); return;
+    e.preventDefault(); search.focus(); search.select(); openSearch(); return;
   }
   if (e.key === 'Escape') {
+    pendingMatch = undefined;
     seeking = undefined;
     search.value = '';
     search.blur();
