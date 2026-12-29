@@ -2,7 +2,7 @@ import * as vscode from 'vscode';
 import * as path from 'path';
 import { GitExtension, GitHistory } from './git';
 import { PlasticHistory, PlasticSource } from './plastic';
-import { Change, FileRow, History, Revision, Update, Request, pageSize } from './history';
+import { Change, FileRow, History, Revision, Update, PanelRequest, pageSize } from './history';
 
 async function repositories(): Promise<History[]> {
   const sources: History[] = [];
@@ -104,16 +104,21 @@ function showGraph(context: vscode.ExtensionContext, panel: vscode.WebviewPanel,
   const send = (message: Update) => view.postMessage(message);
   const items = new Map<string, Revision>();
   let file = initialFile;
-  let pending = Promise.resolve();
+  let historyQueue = Promise.resolve();
   let selection: { key: number; comparison: Promise<{ title: string; changes: Change[]; from?: string }> } | undefined;
 
-  async function read(name: string | undefined, append: boolean, target: string | undefined, scan: boolean) {
+  async function read(name?: string, request?: PanelRequest) {
+    const scan = request?.type === 'scan';
+    const append = scan || request?.type === 'older';
+    const target = request && 'target' in request ? request.target : undefined;
+    if (append) name = file;
     if (name && !inside(history.root, name)) throw Error('Select a file in this repository');
     const page: Revision[] = [];
     const start = append ? items.size : 0;
     const previous = append ? Array.from(items.keys()).at(-1) : undefined;
+    const displayed = request && Number.isSafeInteger(request.displayCount) ? Math.min(request.displayCount, items.size) : 0;
     const count = scan ? history.batchSize(name, previous, target) :
-      !append && name === file ? Math.max(items.size, pageSize) : pageSize;
+      !append && name === file ? Math.max(displayed, pageSize) : pageSize;
     let full = false;
     do {
       const size = Math.min(count - page.length, start + page.length ? history.batchSize(name) : pageSize);
@@ -132,36 +137,33 @@ function showGraph(context: vscode.ExtensionContext, panel: vscode.WebviewPanel,
       branch: history.currentHistoryItemRef?.name, append, target, file: file && relative(history.root, file), more: full && items.size > prior });
   }
 
-  // Keep page cursors in order when a refresh or file change arrives during a search.
-  function load(name?: string, append = false, target?: string, scan = false) {
-    const task = pending.then(() => read(append ? file : name, append, target, scan));
-    pending = task.catch(() => {});
+  function load(name?: string, request?: PanelRequest) {
+    const task = historyQueue.then(() => read(name, request));
+    historyQueue = task.catch(() => {});
     return task;
   }
 
-  view.onDidReceiveMessage(async (request: Request) => {
+  view.onDidReceiveMessage(async (request: PanelRequest) => {
     const key = 'key' in request ? request.key : undefined;
     try {
       switch (request.type) {
         case 'scan':
-          await load(file, true, request.target, true);
-          return;
         case 'refresh':
         case 'all':
         case 'older': {
           const next = request.path ? await resolveFile(history.root, request.path) : request.type === 'all' ? undefined : file;
           if (request.path && !next) return;
-          await load(next, request.type === 'older', request.target);
+          await load(next, request);
           return;
         }
         case 'branch': {
           const item = items.get(request.id);
-          if (item && await changeBranch(history, item, request.action)) await load(file);
+          if (item && await changeBranch(history, item, request.action)) await load(file, request);
           return;
         }
         case 'switch': {
           const item = items.get(request.id);
-          if (item && await switchWorkspace(history, item)) await load(file);
+          if (item && await switchWorkspace(history, item)) await load(file, request);
           return;
         }
         case 'select': {

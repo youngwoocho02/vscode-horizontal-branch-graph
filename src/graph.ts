@@ -1,7 +1,7 @@
 import './graph.css';
 import { chart } from './chart';
 import { review } from './details';
-import { Request, Revision, Update, contextSize, pageSize } from './history';
+import { Request, Revision, Update, PanelRequest, contextSize, pageSize } from './history';
 
 interface Preferences {
   /** The repository and file of this graph, so its tab can be restored. */
@@ -16,7 +16,7 @@ interface Preferences {
 }
 
 declare function acquireVsCodeApi(): {
-  postMessage(data: Request): void;
+  postMessage(data: PanelRequest): void;
   getState(): Preferences | undefined;
   setState(state: Preferences): void;
 };
@@ -43,14 +43,13 @@ let file: string | undefined;
 let key = 0;
 let more = false;
 let seeking: string | undefined;
-// A search can read ahead without changing the scale or position of the graph.
 let displayCount = 0;
 let searchable: Revision[] = [];
 let visible: Revision[] = [];
 let branches: string[] = [];
 let matches: Revision[] = [];
-let oldest: string | undefined;
-let scanning = false;
+let oldest: Revision | undefined;
+let scanning: string | undefined;
 let searchTimer: number | undefined;
 const resultStep = 40;
 let resultLimit = resultStep;
@@ -69,7 +68,7 @@ const graph = chart(choose, openAll, name => {
 }, zoom => { prefs.zoom = zoom; save(); }, prefs.zoom);
 
 function save() { api.setState(prefs); }
-function send(message: Request) { api.postMessage(message); }
+function send(message: Request) { api.postMessage({ ...message, displayCount }); }
 function openAll() {
   send({ type: 'open', key });
 }
@@ -201,9 +200,14 @@ function go(item?: Revision, compare = false) {
   graph.focus(item.id);
 }
 
-function changesetNumber() {
-  if (!prefs.source?.startsWith('plastic:')) return;
-  return /^(?:cs:)?(\d+)$/i.exec(search.value.trim())?.[1];
+function searchState() {
+  const term = search.value.trim();
+  const number = oldest?.displayId.startsWith('cs:') ? /^(?:cs:)?(\d+)$/i.exec(term)?.[1] : undefined;
+  const exact = number ? rows.get(number) : undefined;
+  const target = more && !exact && number && Number(number) < Number(oldest?.id) ? number : undefined;
+  const canScan = more && !!term && !term.startsWith('file:') && !/^cs:\d+$/i.test(term);
+  const limit = Math.max(resultLimit, (pendingMatch ?? -1) + 1);
+  return { exact, target, canScan, needsOlder: !!target || canScan && matches.length < limit };
 }
 
 function query() {
@@ -223,22 +227,11 @@ function query() {
       .some(s => s.toLowerCase().includes(value));
   });
   matches = filters.length ? searchable.filter(item => filters.every(test => test(item))) : [];
-  const number = changesetNumber();
-  const exact = number && rows.get(number);
-  if (exact) {
-    matches = searchable.includes(exact) ? [exact, ...matches.filter(item => item !== exact)] : [];
-  }
+  const { exact } = searchState();
+  if (exact && matches.includes(exact)) matches = [exact, ...matches.filter(item => item !== exact)];
   status.textContent = (filters.length ? matches.length + ' matches · ' : '') + visible.length + ' revisions · ' +
     branches.length + ' branches' + (more || rows.size > displayCount ? ' · more available' : '') + '    |    Shift + click to compare';
   return filters.length ? new Set(matches.map(item => item.id)) : undefined;
-}
-
-function needsOlder() {
-  const term = search.value.trim();
-  if (!more || !term || term.startsWith('file:')) return false;
-  const number = changesetNumber();
-  if (number) return !rows.has(number) && Number(number) < Number(oldest);
-  return matches.length < resultLimit || (pendingMatch !== undefined && pendingMatch >= matches.length);
 }
 
 function jumpToMatch(item: Revision) {
@@ -260,17 +253,17 @@ function suggestions() {
     text(results, 'p', 'author:  ·  branch:  ·  merge:true  ·  after:YYYY-MM-DD  ·  before:YYYY-MM-DD  ·  cs:  ·  file:path');
     return;
   }
-  const number = changesetNumber();
-  if (number && rows.has(number) && matches[0]?.id !== number) {
-    text(results, 'p', 'cs:' + number + ' hidden by branch filters');
+  const { exact, needsOlder, canScan } = searchState();
+  if (exact && matches[0] !== exact) {
+    text(results, 'p', exact.displayId + ' hidden by branch filters');
   }
   for (const item of matches.slice(0, resultLimit)) {
     button(results, item.displayId + '   ·   ' + item.subject + '   ·   ' + item.branch, () => jumpToMatch(item),
       [item.displayId, item.branch, item.author, item.message].join('\n'));
   }
-  if (needsOlder()) text(results, 'p', 'Searching older revisions… · Esc to stop');
-  else if (!matches.length && !(number && rows.has(number))) text(results, 'p', 'No matches in visible history');
-  if (matches.length > resultLimit || more && matches.length >= resultLimit && !number) {
+  if (needsOlder) text(results, 'p', 'Searching older revisions… · Esc to stop');
+  else if (!matches.length && !exact) text(results, 'p', 'No matches in visible history');
+  if (matches.length > resultLimit || canScan && matches.length >= resultLimit) {
     button(results, 'More matches', () => {
       resultLimit += resultStep;
       continueSearch();
@@ -280,16 +273,16 @@ function suggestions() {
 
 function continueSearch() {
   if (results.hidden && pendingMatch === undefined) return;
-  const moreNeeded = needsOlder();
-  if (pendingMatch !== undefined && (!moreNeeded || !changesetNumber() && matches[pendingMatch])) {
+  const { needsOlder, target } = searchState();
+  if (pendingMatch !== undefined && (!needsOlder || !target && matches[pendingMatch])) {
     const item = matches[pendingMatch] ?? matches[0];
     pendingMatch = undefined;
     if (item) return jumpToMatch(item);
   }
   suggestions();
-  if (!scanning && moreNeeded) {
-    scanning = true;
-    send({ type: 'scan', target: changesetNumber() });
+  if (!scanning && needsOlder) {
+    scanning = search.value;
+    send({ type: 'scan', target });
   }
 }
 
@@ -425,8 +418,10 @@ function loadFile(name: string) {
 window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
   if (data.type === 'error') {
     if (data.scan) {
-      scanning = false;
+      const failedTerm = scanning;
+      scanning = undefined;
       if (results.hidden) return;
+      if (failedTerm !== search.value) return continueSearch();
       pendingMatch = undefined;
       results.replaceChildren();
       text(results, 'p', data.message);
@@ -454,12 +449,12 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
     anchor = from = comparisonBase = undefined;
   }
   for (const row of data.items) rows.set(row.id, row);
-  oldest = data.items.at(-1)?.id ?? oldest;
+  oldest = data.items.at(-1) ?? (data.append ? oldest : undefined);
   current = data.current;
   currentBranch = data.branch;
   more = data.more;
   if (data.scan) {
-    scanning = false;
+    scanning = undefined;
     filterBranches([...rows.values()]);
     graph.update({ matches: query() });
     continueSearch();
@@ -507,6 +502,7 @@ window.addEventListener('message', ({ data }: MessageEvent<Update>) => {
 });
 
 function openSearch() {
+  menu.hidden = true;
   if (!results.hidden) return;
   results.hidden = false;
   continueSearch();

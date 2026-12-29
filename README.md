@@ -36,7 +36,7 @@ In **Changed Files**, filter by path or change status. Toggle **Tree** and **Lis
 ## Find changes
 
 - Right-click a file in Explorer and choose **Show File History in Horizontal Branch Graph**, or enter `file:src/graph.ts` and press `Enter`. Choose **All history** to return.
-- Press `Ctrl+F` and type part of a commit message, a Git hash prefix or a Plastic number (`120` or `cs:120`). Search automatically includes older history within the current file and branch filters. An exact Plastic number appears first.
+- Press `Ctrl+F` and type part of a commit message, a Git hash prefix or a Plastic number. Search automatically includes older history within the current file and branch filters. In Plastic, `120` puts the exact changeset first and also finds text matches. Use `cs:120` for the changeset alone.
 - Click a result or press `Enter` to jump to the revision and see its changed files. Press `Enter` again for the next match, **More matches** to expand the list, or `Esc` to stop searching. **Load older** still expands the graph manually by 50 revisions.
 - Combine words, quote a phrase, or add filters such as `author:alex branch:main`, `merge:true`, `after:2026-01-01` and `before:2026-03-01`.
 - Click a branch name to highlight its connections. In **Branches**, star rows to pin them or choose which ones to show. **Current** isolates the workspace branch. **Related** includes branches connected directly to the selected branch.

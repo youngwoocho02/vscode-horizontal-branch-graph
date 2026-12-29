@@ -66,3 +66,5 @@ export type Request =
   | { type: 'open' | 'history'; key: number; index?: number }
   | { type: 'switch'; id: string }
   | { type: 'branch'; id: string; action: BranchAction };
+
+export type PanelRequest = Request & { displayCount: number };

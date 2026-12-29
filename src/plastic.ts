@@ -39,8 +39,8 @@ export class PlasticHistory implements History {
   constructor(private source: PlasticSource) {}
 
   batchSize(file?: string, before?: string, target?: string) {
-    // File history uses an explicit list of IDs on the command line.
-    if (file) return 250;
+    const maxIdsPerCommand = 250;
+    if (file) return maxIdsPerCommand;
     const distance = before && target && /^\d+$/.test(target) ? Number(before) - Number(target) : 0;
     return distance > 0 ? Math.min(distance + contextSize, 5000) : 5000;
   }
