@@ -2,13 +2,43 @@ import type { Revision } from './history';
 
 export interface Layout {
   rows: Revision[];
-  branches: string[];
+  main?: string;
   selected?: string;
   base?: string;
   current?: string;
   highlight?: string;
   matches?: Set<string>;
   pins: string[];
+}
+
+interface Span {
+  name: string;
+  first: number;
+  last: number;
+}
+
+function packBranches({ rows, pins, main }: Layout) {
+  const spansByFirstCommit = new Map<string, Span>();
+  rows.forEach(({ branch }, index) => {
+    const span = spansByFirstCommit.get(branch);
+    if (span) span.last = index;
+    else spansByFirstCommit.set(branch, { name: branch, first: index, last: index });
+  });
+  const pinned: Span[][] = [];
+  for (const name of pins) {
+    const span = spansByFirstCommit.get(name);
+    if (span) pinned.push([span]);
+    spansByFirstCommit.delete(name);
+  }
+  const shared: Span[][] = [];
+  for (const span of spansByFirstCommit.values()) {
+    const lane = shared.find(parts => parts.at(-1)!.last < span.first);
+    if (lane) lane.push(span);
+    else shared.push([span]);
+  }
+  const workspace = shared.findIndex(parts => parts.some(span => span.name === main));
+  if (workspace > 0) shared.unshift(...shared.splice(workspace, 1));
+  return pinned.concat(shared);
 }
 
 function svg(name: string, attrs: Record<string, string | number>) {
@@ -32,20 +62,36 @@ canvas.append(links, dots, lanes, dates);
 export function chart(choose: (item: Revision, compare: boolean) => void, open: () => void,
   branch: (name: string) => void, saveZoom: (spacing: number) => void, spacing: number) {
   let layout: Layout;
-  const points = new Map<string, { x: number; y: number }>();
+  const points = new Map<string, { x: number; y: number; branch: string }>();
   const visible = new Map<string, HTMLButtonElement>();
-  const left = () => lanes.offsetWidth;
-  const width = () => viewport.clientWidth - left();
+  const width = () => viewport.clientWidth;
   const compact = () => spacing < 70;
-  const rowHeight = () => compact() ? 50 : spacing >= 155 ? 132 : 98;
-  const padding = () => Math.max(32, spacing / 2);
+  const rowHeight = () => compact() ? 66 : spacing >= 155 ? 132 : 108;
+  const padding = () => Math.max(40, spacing / 2);
   const xAt = (i: number) => padding() + i * spacing;
+  const indexAt = (x: number) => (x - padding()) / spacing;
   let graphWidth = 0;
   let graphHeight = 0;
 
   function focus(id?: string) {
     const point = id && points.get(id);
     if (point) viewport.scrollTo(point.x - width() / 2, point.y - viewport.clientHeight / 2);
+  }
+
+  function adjacent(item: Revision, direction: number) {
+    const point = points.get(item.id);
+    if (!point) return;
+    const y = point.y + direction * rowHeight();
+    let nearest: Revision | undefined;
+    let distance = Infinity;
+    for (const candidate of layout.rows) {
+      const next = points.get(candidate.id)!;
+      if (next.y === y && Math.abs(point.x - next.x) < distance) {
+        nearest = candidate;
+        distance = Math.abs(point.x - next.x);
+      }
+    }
+    return nearest;
   }
 
   function dot(item: Revision) {
@@ -102,8 +148,8 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
 
   function paint() {
     if (!layout) return;
-    const start = Math.max(0, Math.floor(viewport.scrollLeft / spacing) - 2);
-    const end = Math.ceil((viewport.scrollLeft + width()) / spacing) + 2;
+    const start = Math.max(0, Math.floor(indexAt(viewport.scrollLeft)) - 2);
+    const end = Math.ceil(indexAt(viewport.scrollLeft + width())) + 2;
     const onScreen = new Set<string>();
     for (const item of layout.rows.slice(start, end)) {
       const y = points.get(item.id)!.y - viewport.scrollTop;
@@ -130,13 +176,17 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
 
   function draw(next: Layout) {
     layout = next;
-    const { rows, branches, highlight } = layout;
+    const { rows, highlight } = layout;
+    const tracks = packBranches(layout);
     const height = rowHeight();
-    const top = Math.max(32, (viewport.clientHeight - branches.length * height) / 2);
-    const lanesY = new Map(branches.map((b, i) => [b, top + (i + .5) * height]));
+    const top = Math.max(38, (viewport.clientHeight - tracks.length * height) / 2);
+    const lanesY = new Map<string, number>();
+    tracks.forEach((parts, index) => {
+      for (const span of parts) lanesY.set(span.name, top + (index + .5) * height);
+    });
     graphWidth = Math.max(1, width(), xAt(rows.length - 1) + padding());
-    graphHeight = Math.max(viewport.clientHeight, top + branches.length * height + 12);
-    canvas.style.width = left() + graphWidth + 'px';
+    graphHeight = Math.max(viewport.clientHeight, top + tracks.length * height + 12);
+    canvas.style.width = graphWidth + 'px';
     canvas.style.height = graphHeight + 'px';
     canvas.classList.toggle('compact', compact());
     links.setAttribute('width', String(graphWidth));
@@ -151,13 +201,9 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
     let lastLabel = -Infinity;
     const labelGap = width() * .8;
     const dateFormat = new Intl.DateTimeFormat(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
-    const spans = new Map<string, number[]>();
     rows.forEach((item, index) => {
       const x = xAt(index);
-      points.set(item.id, { x, y: lanesY.get(item.branch)! });
-      const span = spans.get(item.branch) ?? [x, x];
-      span[1] = x;
-      spans.set(item.branch, span);
+      points.set(item.id, { x, y: lanesY.get(item.branch)!, branch: item.branch });
       const date = Number.isFinite(item.timestamp) ? dateFormat.format(item.timestamp) : '';
       if ((date !== day || x - lastLabel > labelGap) && x - lastLabel >= 106) {
         const stamp = document.createElement('span');
@@ -170,32 +216,46 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
       }
     });
     const leaves = new Map<string, number>();
-    for (const name of branches) {
+    for (const name of lanesY.keys()) {
       const leaf = name.split('/').at(-1)!;
       leaves.set(leaf, (leaves.get(leaf) ?? 0) + 1);
     }
-    for (const [name, y] of lanesY) {
+    const cap = Math.min(17, spacing * .34);
+    const gap = compact() ? 1 : 3;
+    for (const parts of tracks) parts.forEach(({ name, first, last }, index) => {
+      const y = lanesY.get(name)!;
+      const start = xAt(first);
+      const end = xAt(last);
+      const label = document.createElement('div');
+      const left = start - spacing / 2 + gap;
+      const right = parts[index + 1] ? xAt(parts[index + 1].first) - spacing / 2 : graphWidth;
+      const labelWidth = Math.min(right - left - gap, end - left + Math.max(100, spacing / 2));
+      label.style.left = left + 'px';
+      label.style.width = labelWidth + 'px';
+      label.style.top = y - (compact() ? 34 : 60) + 'px';
       const button = document.createElement('button');
       const leaf = name.split('/').at(-1)!;
       const unique = leaves.get(leaf) === 1;
-      button.textContent = (layout.pins.includes(name) ? '★ ' : '') + (unique && !name.includes(': ') ? leaf : name);
+      const title = (layout.pins.includes(name) ? '★ ' : '') + (unique && !name.includes(': ') ? leaf : name);
+      button.textContent = labelWidth < 26 ? Array.from(leaf)[0] : title;
+      button.classList.toggle('initial', labelWidth < 26);
+      button.setAttribute('aria-label', name);
       button.title = name;
       button.classList.toggle('highlight', name === highlight);
-      button.style.top = y + 'px';
       button.onclick = () => branch(name);
-      lanes.append(button);
-      const [start, end] = spans.get(name)!;
-      links.append(svg('rect', { x: start - 12, y: y - 4, width: end - start + 24, height: 8, rx: 4,
+      label.append(button);
+      lanes.append(label);
+      links.append(svg('rect', { x: start - cap, y: y - 4, width: end - start + cap * 2, height: 8, rx: 4,
         class: 'rail' + (highlight && highlight !== name ? ' dim' : '') }));
-    }
+    });
     for (const item of rows) {
       const to = points.get(item.id)!;
       item.parentIds.forEach((id, index) => {
         const from = points.get(id);
-        if (!from || (from.y === to.y && index === 0)) return;
+        if (!from || (from.branch === item.branch && index === 0)) return;
         const mid = (to.x + from.x) / 2;
-        const bend = from.y === to.y ? height * .6 : 0;
-        const dim = highlight && highlight !== item.branch && lanesY.get(highlight) !== from.y;
+        const bend = from.y === to.y ? height * .34 : 0;
+        const dim = highlight && highlight !== item.branch && highlight !== from.branch;
         links.append(svg('path', { d: `M${from.x} ${from.y} C${mid} ${from.y - bend}, ${mid} ${to.y - bend}, ${to.x} ${to.y}`,
           class: (index === 0 ? 'fork' : 'merge') + (dim ? ' dim' : '') }));
       });
@@ -213,7 +273,7 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
   function zoom(value: number, mouse?: number) {
     if (!layout) return;
     const anchor = mouse ?? width() / 2;
-    const index = (viewport.scrollLeft + anchor - padding()) / spacing;
+    const index = indexAt(viewport.scrollLeft + anchor);
     spacing = Math.min(300, Math.max(12, value));
     saveZoom(spacing);
     draw(layout);
@@ -225,7 +285,7 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
   viewport.onwheel = e => {
     if (e.ctrlKey || e.metaKey) {
       e.preventDefault();
-      zoom(spacing * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX - viewport.getBoundingClientRect().left - left());
+      zoom(spacing * (e.deltaY < 0 ? 1.2 : 1 / 1.2), e.clientX - viewport.getBoundingClientRect().left);
     } else if (viewport.scrollHeight <= viewport.clientHeight && !e.deltaX) {
       e.preventDefault();
       viewport.scrollLeft += e.deltaY;
@@ -246,10 +306,10 @@ export function chart(choose: (item: Revision, compare: boolean) => void, open: 
   new ResizeObserver(() => { if (layout) draw(layout); }).observe(viewport);
   document.getElementById('in')!.onclick = () => zoom(spacing * 1.35);
   document.getElementById('out')!.onclick = () => zoom(spacing / 1.35);
-  function fit() { if (layout) zoom((width() - 64) / Math.max(1, layout.rows.length)); }
+  function fit() { if (layout) zoom((width() - 80) / Math.max(1, layout.rows.length)); }
   document.getElementById('fit')!.onclick = fit;
   document.getElementById('fit')!.ondblclick = () => zoom(106);
-  return { draw, focus, resetZoom: () => zoom(106), update(next: Partial<Layout>) {
+  return { draw, focus, adjacent, resetZoom: () => zoom(106), update(next: Partial<Layout>) {
     if (layout) { Object.assign(layout, next); paint(); }
   } };
 }

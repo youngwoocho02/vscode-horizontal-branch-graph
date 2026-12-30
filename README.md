@@ -2,7 +2,7 @@
 
 [한국어](README.ko.md)
 
-Follow a branch from its first commit to its merge without leaving VS Code. Time runs left to right, with a separate row for each branch.
+Follow a branch from its first commit to its merge without leaving VS Code. Time runs left to right. Branches share a row when the spans between their first and last visible commits do not overlap.
 
 ![Two Git revisions selected with 12 changed files in the comparison panel](docs/images/branch-graph.png)
 
@@ -39,7 +39,7 @@ In **Changed Files**, filter by path or change status. Toggle **Tree** and **Lis
 - Press `Ctrl+F` and type part of a commit message, a Git hash prefix or a Plastic number. Search automatically includes older history within the current file and branch filters. In Plastic, `120` puts the exact changeset first and also finds text matches. Use `cs:120` for the changeset alone.
 - Click a result or press `Enter` to jump to the revision and see its changed files. Press `Enter` again for the next match, **More matches** to expand the list, or `Esc` to stop searching. **Load older** still expands the graph manually by 50 revisions.
 - Combine words, quote a phrase, or add filters such as `author:alex branch:main`, `merge:true`, `after:2026-01-01` and `before:2026-03-01`.
-- Click a branch name to highlight its connections. In **Branches**, star rows to pin them or choose which ones to show. **Current** isolates the workspace branch. **Related** includes branches connected directly to the selected branch.
+- Click the name above a branch to highlight its connections, or hover for the full path. In **Branches**, star a branch to give it a dedicated row at the top. **Current** isolates the workspace branch. **Related** includes branches connected directly to the selected branch.
 
 ## Navigate the graph
 
@@ -47,7 +47,7 @@ In **Changed Files**, filter by path or change status. Toggle **Tree** and **Lis
 | --- | --- |
 | Move around | Drag the graph or click the minimap. |
 | Zoom | Use **+**, **−** or `Ctrl` with the mouse wheel. **Fit** scales the loaded history. Double-click it to reset the zoom. |
-| Move between revisions | Left and right follow a row. Up and down change rows. **←** returns to the previous selection. |
+| Move between revisions | Left and right follow the same branch. Up and down select the nearest revision on the adjacent row. The **←** button returns to the previous selection. |
 | Return to the workspace | Choose **Workspace** or press `Home`. |
 | Resize the panel | Drag its edge or toggle **Details**. |
 
@@ -65,4 +65,4 @@ Switching never discards local changes. Git carries them over and stops if the s
 
 Open **Branch actions** to create a branch at the selection, or select another local branch tip to merge it into the current branch. Check the repository and target in the confirmation dialog. Plastic branch names use full paths such as `/main/task`. Plastic merges leave changes in the workspace for a separate check-in.
 
-Git rows follow first parents from existing branch tips. A short commit ID can identify a row without a surviving branch name.
+Git assigns commits to branches by following first parents from existing branch tips. A short commit ID can identify a segment without a surviving branch name.

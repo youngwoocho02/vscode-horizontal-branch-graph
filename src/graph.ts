@@ -46,7 +46,7 @@ let seeking: string | undefined;
 let displayCount = 0;
 let searchable: Revision[] = [];
 let visible: Revision[] = [];
-let branches: string[] = [];
+let branchCount = 0;
 let matches: Revision[] = [];
 let oldest: Revision | undefined;
 let scanning: string | undefined;
@@ -230,7 +230,7 @@ function query() {
   const { exact } = searchState();
   if (exact && matches.includes(exact)) matches = [exact, ...matches.filter(item => item !== exact)];
   status.textContent = (filters.length ? matches.length + ' matches · ' : '') + visible.length + ' revisions · ' +
-    branches.length + ' branches' + (more || rows.size > displayCount ? ' · more available' : '') + '    |    Shift + click to compare';
+    branchCount + ' branches' + (more || rows.size > displayCount ? ' · more available' : '') + '    |    Shift + click to compare';
   return filters.length ? new Set(matches.map(item => item.id)) : undefined;
 }
 
@@ -330,9 +330,7 @@ function draw(filterChanged = false) {
   const { shown, main } = filterBranches(all);
   el('older').hidden = !more && displayCount >= all.length;
   visible = all.slice(0, displayCount).filter(row => shown.has(row.branch));
-  branches = [...new Set(visible.map(row => row.branch))];
-  const priority = (name: string) => prefs.pins.includes(name) ? 0 : name === main ? 1 : 2;
-  branches.sort((a, b) => priority(a) - priority(b) || a.split('/').length - b.split('/').length || a.localeCompare(b));
+  branchCount = new Set(visible.map(row => row.branch)).size;
   if (filterChanged || selected && rows.get(selected.id) === selected) {
     const available = new Set(visible.map(item => item.id));
     const retained = back.filter(id => available.has(id));
@@ -347,7 +345,7 @@ function draw(filterChanged = false) {
     }
   }
   if (highlight && !shown.has(highlight)) highlight = undefined;
-  graph.draw({ rows: visible.slice().reverse(), branches, pins: prefs.pins, current, selected: selected?.id,
+  graph.draw({ rows: visible.slice().reverse(), main, pins: prefs.pins, current, selected: selected?.id,
     base: comparisonBase, matches: query(), highlight });
   if (filterChanged) graph.focus(selected?.id);
 }
@@ -587,14 +585,11 @@ document.addEventListener('keydown', e => {
   if (e.key === 'Home') el('home').click();
   else if (e.key === 'Enter' && selected) openAll();
   else if (e.key.startsWith('Arrow') && selected) {
-    const step = e.key === 'ArrowLeft' || e.key === 'ArrowUp' ? 1 : -1;
     const row = selected;
-    const same = e.key === 'ArrowLeft' || e.key === 'ArrowRight';
-    const lane = branches[branches.indexOf(row.branch) - step];
-    const candidates = visible.filter(r => r.branch === (same ? row.branch : lane));
-    const next = same ? candidates[candidates.indexOf(row) + step] :
-      candidates.sort((a, b) => Math.abs(a.timestamp - row.timestamp) - Math.abs(b.timestamp - row.timestamp))[0];
-    go(next, e.shiftKey);
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') {
+      const commits = visible.filter(item => item.branch === row.branch);
+      go(commits[commits.indexOf(row) + (e.key === 'ArrowLeft' ? 1 : -1)], e.shiftKey);
+    } else go(graph.adjacent(row, e.key === 'ArrowUp' ? -1 : 1), e.shiftKey);
   } else return;
   e.preventDefault();
 });
